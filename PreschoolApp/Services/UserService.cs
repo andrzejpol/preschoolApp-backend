@@ -65,7 +65,7 @@ public class UserService : IUserService
     
     public async Task<List<User>> GetUsersAsync()
     {
-        return await _applicationDbContext.Users.ToListAsync();
+        return await _applicationDbContext.Users.OrderBy(x => x.Id).ToListAsync();
     }
     
     public async Task<User?> GetUserAsync(int id)
@@ -78,6 +78,16 @@ public class UserService : IUserService
     {
         return await _applicationDbContext.Users
             .FirstOrDefaultAsync(x => x.Email == email);
+    }
+    
+    public async Task<bool> UpdateRoleAsync(int id, User.UserRole role)
+    {
+        User? user = await GetUserAsync(id);
+        if (user is null) return false;
+
+        user.Role = role;
+        await _applicationDbContext.SaveChangesAsync();
+        return true;
     }
     
     public async Task DeleteUserAsync(int id){}

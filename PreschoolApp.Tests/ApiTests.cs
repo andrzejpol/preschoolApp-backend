@@ -98,6 +98,8 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/events")]
         [TestCase("GET", "/api/attendance/2026-01-15")]
         [TestCase("GET", "/api/reviews/1")]
+        [TestCase("GET", "/api/users")]
+        [TestCase("PUT", "/api/users/5/role")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
             var response = await _factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
@@ -109,6 +111,9 @@ namespace PreschoolApp.Tests
         [TestCase("teacher", "GET", "/api/students", HttpStatusCode.OK)]
         [TestCase("parent", "GET", "/api/students", HttpStatusCode.Forbidden)]
         [TestCase("parent", "GET", "/api/groups", HttpStatusCode.OK)]
+        [TestCase("admin", "GET", "/api/users", HttpStatusCode.OK)]
+        [TestCase("teacher", "GET", "/api/users", HttpStatusCode.Forbidden)]
+        [TestCase("guest", "PUT", "/api/users/5/role", HttpStatusCode.Forbidden)]
         [TestCase("guest", "GET", "/api/groups", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "DELETE", "/api/groups/1", HttpStatusCode.Forbidden)]
         [TestCase("admin", "DELETE", "/api/groups/1", HttpStatusCode.NoContent)]
@@ -129,6 +134,7 @@ namespace PreschoolApp.Tests
         [TestCase("/api/students/1")]
         [TestCase("/api/reviews/student/1")]
         [TestCase("/api/groups")]
+        [TestCase("/api/users")]
         public async Task Responses_ShouldNotContainPasswordData(string url)
         {
             var client = await LogInAsync("admin");
@@ -138,6 +144,32 @@ namespace PreschoolApp.Tests
             Assert.That(body, Does.Contain("Test"));
             Assert.That(body, Does.Not.Contain("password").IgnoreCase);
             Assert.That(body, Does.Not.Contain("salt").IgnoreCase);
+        }
+
+        [Test]
+        public async Task UpdateRole_ShouldApplyAfterLoggingInAgain()
+        {
+            var admin = await LogInAsync("admin");
+
+            var response = await admin.PutAsJsonAsync("/api/users/5/role", new { role = "Teacher" });
+            var formerGuest = await LogInAsync("guest");
+            var students = await formerGuest.GetAsync("/api/students");
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(students.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+
+        [TestCase(1, "Guest", HttpStatusCode.BadRequest, Description = "Own account")]
+        [TestCase(5, "Director", HttpStatusCode.BadRequest, Description = "Unknown role")]
+        [TestCase(5, 99, HttpStatusCode.BadRequest, Description = "Unknown role number")]
+        [TestCase(999, "Parent", HttpStatusCode.NotFound, Description = "Unknown user")]
+        public async Task UpdateRole_ShouldRejectInvalidRequests(int id, object role, HttpStatusCode expected)
+        {
+            var client = await LogInAsync("admin");
+
+            var response = await client.PutAsJsonAsync($"/api/users/{id}/role", new { role });
+
+            Assert.That(response.StatusCode, Is.EqualTo(expected));
         }
 
         [Test]
