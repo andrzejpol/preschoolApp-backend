@@ -1,0 +1,5 @@
+bin/
+obj/
+
+# Local secrets: copy appsettings.Local.example.json to create this file
+appsettings.Local.json

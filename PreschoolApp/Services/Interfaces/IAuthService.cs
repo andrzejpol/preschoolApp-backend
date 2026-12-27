@@ -4,7 +4,8 @@ namespace PreschoolApp.Services.Interfaces
 {
     public interface IAuthService
     {
-        Task<string> GenerateTokenAsync(User user, string password);
+        // Returns null when the password is wrong.
+        Task<string?> GenerateTokenAsync(User user, string password);
     }
 }
 

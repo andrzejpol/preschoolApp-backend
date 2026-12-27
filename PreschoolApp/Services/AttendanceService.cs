@@ -17,9 +17,13 @@ public class AttendanceService : IAttendanceService
 
     public async Task<List<Attendance>> GetAttendanceByDateAsync(DateTime date)
     {
+        // A range instead of comparing dates: PostgreSQL stores this column in UTC.
+        var from = DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
+        var to = from.AddDays(1);
+
         return await _context.Attendances
             .Include(a => a.Student)
-            .Where(a => a.AttendanceDate.Date == date.Date)
+            .Where(a => a.AttendanceDate >= from && a.AttendanceDate < to)
             .ToListAsync();
     }
 

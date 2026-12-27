@@ -1,41 +1,47 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PreschoolApp.DTO;
 using PreschoolApp.Models;
 using PreschoolApp.Requests;
 using PreschoolApp.Services.Interfaces;
+using PreschoolApp.Tools;
 
 namespace PreschoolApp.Controllers;
 
 [ApiController]
+[Authorize(Roles = Roles.Everyone)]
 [Route("api/reviews")]
 public class ReviewsController : ControllerBase
 {
     private readonly IReviewService _reviewService;
+    private readonly IStudentService _studentService;
 
-    public ReviewsController(IReviewService reviewService)
+    public ReviewsController(IReviewService reviewService, IStudentService studentService)
     {
         _reviewService = reviewService;
+        _studentService = studentService;
     }
 
-    // Endpoint: Dodawanie opinii
+    // Endpoint: Dodawanie opinii (autorem jest zalogowany użytkownik)
+    [Authorize(Roles = Roles.Staff)]
     [HttpPost]
     public async Task<IActionResult> AddReview([FromBody] AddReviewRequest request)
     {
-        try
+        if (await _studentService.GetStudentByIdAsync(request.StudentId) == null)
         {
-            var review = new Review
-            {
-                StudentId = request.StudentId,
-                UserId = request.UserId,
-                Content = request.Content,
-            };
+            return BadRequest(new { message = "Student not found." });
+        }
 
-            var createdReview = await _reviewService.AddReviewAsync(review);
-            return CreatedAtAction(nameof(GetReview), new { id = createdReview.Id }, createdReview);
-        }
-        catch (Exception ex)
+        var createdReview = await _reviewService.AddReviewAsync(new Review
         {
-            return StatusCode(500, new { message = "An error occurred while adding the review.", details = ex.Message });
-        }
+            StudentId = request.StudentId,
+            UserId = User.GetUserId(),
+            Content = request.Content,
+        });
+
+        // Pobieramy ponownie, żeby odpowiedź zawierała autora
+        var review = await _reviewService.GetReviewByIdAsync(createdReview.Id);
+        return CreatedAtAction(nameof(GetReview), new { id = review.Id }, ReviewResponse.From(review));
     }
 
     // Endpoint: Pobranie opinii po ID
@@ -43,19 +49,29 @@ public class ReviewsController : ControllerBase
     public async Task<IActionResult> GetReview(int id)
     {
         var review = await _reviewService.GetReviewByIdAsync(id);
-        if (review == null)
+        if (review == null || !CanRead(review.Student))
         {
             return NotFound(new { message = "Review not found." });
         }
 
-        return Ok(review);
+        return Ok(ReviewResponse.From(review));
     }
 
     // Endpoint: Pobranie opinii dla danego ucznia
     [HttpGet("student/{studentId}")]
     public async Task<IActionResult> GetReviewsForStudent(int studentId)
     {
+        var student = await _studentService.GetStudentByIdAsync(studentId);
+        if (student == null || !CanRead(student))
+        {
+            return NotFound(new { message = "Student not found." });
+        }
+
         var reviews = await _reviewService.GetReviewsForStudentAsync(studentId);
-        return Ok(reviews);
+        return Ok(reviews.Select(ReviewResponse.From));
     }
+
+    // Rodzic widzi tylko opinie o swoich dzieciach
+    private bool CanRead(Student student) =>
+        !User.IsInRole(nameof(PreschoolApp.Models.User.UserRole.Parent)) || student.ParentId == User.GetUserId();
 }

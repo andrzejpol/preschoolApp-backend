@@ -8,8 +8,8 @@ namespace PreschoolApp.Services.Interfaces
         Task<List<User>> GetUsersAsync();
         Task DeleteUserAsync(int id);
         Task<bool> ExistsUserAsync(string login);
-        Task<User> GetUserAsync(int id);
-        Task<User> GetUserAsync(string email);
+        Task<User?> GetUserAsync(int id);
+        Task<User?> GetUserAsync(string email);
         Task RegisterUserAsync(RegisterUserRequest user);
     }
 }

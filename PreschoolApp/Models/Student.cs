@@ -15,8 +15,15 @@ public class Student
     [DataType(DataType.Date)]
     [CustomValidation(typeof(Student), nameof(ValidateDateOfBirth))]
     public DateTime DateOfBirth { get; set; }
-    public int Age => DateTime.Today.Year - DateOfBirth.Year - 
-                      (DateOfBirth.Date > DateTime.Today.AddYears(-Age) ? 1 : 0);
+    public int Age
+    {
+        get
+        {
+            var age = DateTime.Today.Year - DateOfBirth.Year;
+            var hadBirthdayThisYear = DateOfBirth.Date <= DateTime.Today.AddYears(-age);
+            return hadBirthdayThisYear ? age : age - 1;
+        }
+    }
     [Required]
     public int ParentId { get; set; }
     public User Parent { get; set; }

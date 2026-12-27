@@ -15,7 +15,7 @@ public class GroupService : IGroupService
     {
         return await _applicationDbContext.Groups
             .Include(g => g.TeacherGroups)
-            .Include(g => g.StudentGroups)
+            .ThenInclude(tg => tg.Teacher)
             .ToListAsync();
     }
 

@@ -59,7 +59,7 @@ public class UserService : IUserService
     
     public async Task<bool> ExistsUserAsync(string email)
     {
-        User user = await GetUserAsync(email);
+        User? user = await GetUserAsync(email);
         return user is not null;
     }
     
@@ -68,13 +68,13 @@ public class UserService : IUserService
         return await _applicationDbContext.Users.ToListAsync();
     }
     
-    public async Task<User> GetUserAsync(int id)
+    public async Task<User?> GetUserAsync(int id)
     {
         return await _applicationDbContext.Users
             .FirstOrDefaultAsync(x => x.Id == id);
     }
     
-    public async Task<User> GetUserAsync(string email)
+    public async Task<User?> GetUserAsync(string email)
     {
         return await _applicationDbContext.Users
             .FirstOrDefaultAsync(x => x.Email == email);

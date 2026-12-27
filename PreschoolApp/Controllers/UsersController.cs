@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PreschoolApp.Requests;
 using PreschoolApp.Services.Interfaces;
@@ -15,10 +16,10 @@ public class UsersController : ControllerBase
         _userService = userService;
     }
     
+    [AllowAnonymous]
     [HttpPost("register")]
     public async Task<ActionResult> RegisterUser([FromBody] RegisterUserRequest registerUserRequest)
     {
-        Console.WriteLine(registerUserRequest);
         await _userService.RegisterUserAsync(registerUserRequest);
         return Ok();
     }

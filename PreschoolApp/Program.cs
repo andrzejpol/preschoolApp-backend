@@ -1,6 +1,8 @@
 using System.Text;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
 using PreschoolApp.Configuration;
 using PreschoolApp.Data;
 using PreschoolApp.Services;
@@ -10,12 +12,25 @@ using PreschoolApp.Tools.Interfaces;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Secrets live in appsettings.Local.json, which is not in the repository.
+// Environment variables and arguments still take precedence over it.
+builder.Configuration
+    .AddJsonFile("appsettings.Local.json", optional: true)
+    .AddEnvironmentVariables()
+    .AddCommandLine(args);
+
 //Tools
 builder.Services.AddSingleton<IPasswordHasher, PasswordHasher>();
 
 //Configuration
 AuthenticationConfiguration authenticationConfiguration = new();
 builder.Configuration.GetSection(nameof(AuthenticationConfiguration)).Bind(authenticationConfiguration);
+if (Encoding.UTF8.GetByteCount(authenticationConfiguration.JwtKey ?? "") < 32)
+{
+    throw new InvalidOperationException(
+        "AuthenticationConfiguration:JwtKey is missing or shorter than 32 characters. " +
+        "Copy appsettings.Local.example.json to appsettings.Local.json and fill it in.");
+}
 builder.Services.AddSingleton(authenticationConfiguration);
 
 //Services
@@ -24,6 +39,8 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IEventService, EventService>();
 builder.Services.AddScoped<IStudentService, StudentService>();
 builder.Services.AddScoped<IGroupService, GroupService>();
+builder.Services.AddScoped<IAttendanceService, AttendanceService>();
+builder.Services.AddScoped<IReviewService, ReviewService>();
 
 
 builder.Services.AddControllers();
@@ -37,22 +54,44 @@ builder.Services.AddAuthentication(option =>
 {
     cfg.RequireHttpsMetadata = false;
     cfg.SaveToken = true;
+    cfg.MapInboundClaims = false;
     cfg.TokenValidationParameters = new TokenValidationParameters
     {
         ValidIssuer = authenticationConfiguration.JwtIssuer,
         ValidAudience = authenticationConfiguration.JwtIssuer,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(authenticationConfiguration.JwtKey))
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(authenticationConfiguration.JwtKey)),
+        // The name of the claim that [Authorize(Roles = ...)] reads.
+        RoleClaimType = "Role"
     };
 });
+
+// Every endpoint requires a token unless it is marked with [AllowAnonymous].
+builder.Services.AddAuthorization(options =>
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 builder.Services.AddDbContext<PreschoolDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT"
+    });
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecurityScheme
+        {
+            Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+        }] = Array.Empty<string>()
+    });
+});
 
-var allowedOrigin = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>();
+var allowedOrigin = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? [];
 
 builder.Services.AddCors(options =>
 {
@@ -73,11 +112,15 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+// Routing must run before authorization, which needs to know the matched endpoint.
+app.UseRouting();
 app.UseCors("myAppCors");
+app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseHttpsRedirection();
-app.UseRouting();
 app.MapControllers();
 
 app.Run();
+
+// Makes Program visible to the integration tests.
+public partial class Program;

@@ -39,12 +39,9 @@ namespace PreschoolApp.Migrations
                     b.Property<bool>("IsPresent")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("StudentId")
-                        .HasColumnType("integer");
-
                     b.HasKey("AttendanceId");
 
-                    b.HasIndex("StudentId");
+                    b.HasIndex("ChildId");
 
                     b.ToTable("Attendances");
                 });
@@ -58,9 +55,6 @@ namespace PreschoolApp.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("EventId"));
 
                     b.Property<int>("CreatedBy")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("CreatedByUserId")
                         .HasColumnType("integer");
 
                     b.Property<string>("Description")
@@ -86,7 +80,7 @@ namespace PreschoolApp.Migrations
 
                     b.HasKey("EventId");
 
-                    b.HasIndex("CreatedByUserId");
+                    b.HasIndex("CreatedBy");
 
                     b.ToTable("Events");
                 });
@@ -169,7 +163,7 @@ namespace PreschoolApp.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("Review");
+                    b.ToTable("Reviews");
                 });
 
             modelBuilder.Entity("PreschoolApp.Models.Student", b =>
@@ -332,6 +326,9 @@ namespace PreschoolApp.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Email")
+                        .IsUnique();
+
                     b.ToTable("Users");
                 });
 
@@ -339,7 +336,7 @@ namespace PreschoolApp.Migrations
                 {
                     b.HasOne("PreschoolApp.Models.Student", "Student")
                         .WithMany()
-                        .HasForeignKey("StudentId")
+                        .HasForeignKey("ChildId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -350,7 +347,7 @@ namespace PreschoolApp.Migrations
                 {
                     b.HasOne("PreschoolApp.Models.User", "CreatedByUser")
                         .WithMany()
-                        .HasForeignKey("CreatedByUserId")
+                        .HasForeignKey("CreatedBy")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 

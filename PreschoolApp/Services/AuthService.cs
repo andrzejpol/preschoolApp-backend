@@ -21,11 +21,11 @@ namespace PreschoolApp.Services
             _passwordHasher = passwordHasher;
         }
 
-        public async Task<string> GenerateTokenAsync(User user, string password)
+        public async Task<string?> GenerateTokenAsync(User user, string password)
         {
             if (!_passwordHasher.Compare(password, user.PasswordHash, user.Salt))
             {
-                throw new BadHttpRequestException("Invalid user login or password");
+                return null;
             }
 
             Claim[] claims = new Claim[]

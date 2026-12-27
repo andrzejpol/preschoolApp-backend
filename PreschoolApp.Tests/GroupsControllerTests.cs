@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Moq;
 using NUnit.Framework;
 using PreschoolApp.Controllers;
+using PreschoolApp.DTO;
 using PreschoolApp.Models;
 using PreschoolApp.Services.Interfaces;
 
@@ -42,7 +43,7 @@ namespace PreschoolApp.Tests
             var okResult = result as OkObjectResult;
             Assert.That(okResult, Is.Not.Null);
             Assert.That(okResult.StatusCode, Is.EqualTo(200));
-            Assert.That(okResult.Value, Is.EqualTo(mockGroups));
+            Assert.That(okResult.Value, Is.EqualTo(mockGroups.Select(GroupResponse.From)));
         }
     }
 }

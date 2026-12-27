@@ -1,8 +1,8 @@
-using Microsoft.AspNetCore.Identity.Data;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PreschoolApp.DTO;
 using PreschoolApp.Models;
-using PreschoolApp.Services;
+using PreschoolApp.Requests;
 using PreschoolApp.Services.Interfaces;
 
 namespace PreschoolApp.Controllers
@@ -20,18 +20,23 @@ namespace PreschoolApp.Controllers
             _userService = userService;
         }
         
+        [AllowAnonymous]
         [HttpPost]
         [ProducesResponseType(typeof(LoginDTO), 200)]
-        [ProducesResponseType(400)]
+        [ProducesResponseType(401)]
         public async Task<ActionResult<LoginDTO>> Login([FromBody] LoginRequest loginRequest)
         {
-            User user = await _userService.GetUserAsync(loginRequest.Email);
-            if (user is null)
+            User? user = await _userService.GetUserAsync(loginRequest.Email);
+            string? token = user is null
+                ? null
+                : await _authService.GenerateTokenAsync(user, loginRequest.Password);
+
+            // The same answer in both cases, so it does not reveal which emails have an account.
+            if (token is null)
             {
-                throw new Exception("Bad user login or password");
+                return Unauthorized(new { message = "Invalid email or password" });
             }
 
-            string token = await _authService.GenerateTokenAsync(user, loginRequest.Password);
             return new LoginDTO
             {
                 Token = token
