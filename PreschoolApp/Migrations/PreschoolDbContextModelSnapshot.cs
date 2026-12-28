@@ -22,6 +22,19 @@ namespace PreschoolApp.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("PreschoolApp.Models.Absence", b =>
+                {
+                    b.Property<int>("ChildId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.HasKey("ChildId", "Date");
+
+                    b.ToTable("Absences");
+                });
+
             modelBuilder.Entity("PreschoolApp.Models.Attendance", b =>
                 {
                     b.Property<int>("AttendanceId")
@@ -41,7 +54,8 @@ namespace PreschoolApp.Migrations
 
                     b.HasKey("AttendanceId");
 
-                    b.HasIndex("ChildId");
+                    b.HasIndex("ChildId", "AttendanceDate")
+                        .IsUnique();
 
                     b.ToTable("Attendances");
                 });
@@ -334,6 +348,17 @@ namespace PreschoolApp.Migrations
                         .IsUnique();
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("PreschoolApp.Models.Absence", b =>
+                {
+                    b.HasOne("PreschoolApp.Models.Student", "Student")
+                        .WithMany()
+                        .HasForeignKey("ChildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Student");
                 });
 
             modelBuilder.Entity("PreschoolApp.Models.Attendance", b =>

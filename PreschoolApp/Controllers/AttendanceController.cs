@@ -1,11 +1,11 @@
-namespace PreschoolApp.Controllers;
-
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using PreschoolApp.DTO;
 using PreschoolApp.Models;
 using PreschoolApp.Requests;
 using PreschoolApp.Services.Interfaces;
+using PreschoolApp.Tools;
+
+namespace PreschoolApp.Controllers;
 
 [ApiController]
 [Authorize(Roles = Roles.Staff)]
@@ -13,33 +13,30 @@ using PreschoolApp.Services.Interfaces;
 public class AttendanceController : ControllerBase
 {
     private readonly IAttendanceService _attendanceService;
-    private readonly IStudentService _studentService;
 
-    public AttendanceController(IAttendanceService attendanceService, IStudentService studentService)
+    public AttendanceController(IAttendanceService attendanceService)
     {
         _attendanceService = attendanceService;
-        _studentService = studentService;
     }
+
+    private int? TeacherId => User.IsInRole(Roles.Admin) ? null : User.GetUserId();
 
     [HttpGet("{date}")]
-    public async Task<IActionResult> GetAttendanceByDate([FromRoute] DateOnly date)
-    {
-        var attendances = await _attendanceService.GetAttendanceByDateAsync(date.ToDateTime(TimeOnly.MinValue));
-        return Ok(attendances.Select(AttendanceResponse.From));
-    }
+    public async Task<IActionResult> GetAttendance(DateOnly date) =>
+        Ok(await _attendanceService.GetAttendanceAsync(date, TeacherId));
 
-    [HttpPost]
-    public async Task<IActionResult> UpdateAttendance([FromBody] List<AttendanceRequest> request)
+    [HttpPut("{date}")]
+    public async Task<IActionResult> SetAttendance(DateOnly date, [FromBody] List<AttendanceRequest> request)
     {
-        foreach (var childId in request.Select(a => a.ChildId!.Value).Distinct())
+        if (date > DateOnly.FromDateTime(DateTime.Today))
         {
-            if (await _studentService.GetStudentByIdAsync(childId) is not { Status: Student.EnrollmentStatus.Approved })
-            {
-                return BadRequest(new { message = $"Student {childId} not found." });
-            }
+            return BadRequest(new { message = "Attendance cannot be marked in advance." });
         }
 
-        await _attendanceService.UpdateAttendanceAsync(request.Select(a => a.ToAttendance()).ToList());
-        return NoContent();
+        var presence = new Dictionary<int, bool>();
+        foreach (var entry in request) presence[entry.ChildId!.Value] = entry.IsPresent!.Value;
+
+        var saved = await _attendanceService.SetAttendanceAsync(date, TeacherId, presence);
+        return saved ? NoContent() : BadRequest(new { message = "One of the children is not in your groups." });
     }
 }

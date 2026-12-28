@@ -12,6 +12,7 @@ public class PreschoolDbContext: DbContext
     public DbSet<Student> Students { get; set; }
     public DbSet<Event> Events { get; set; }
     public DbSet<Attendance> Attendances { get; set; }
+    public DbSet<Absence> Absences { get; set; }
     public DbSet<Review> Reviews { get; set; }
     
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -38,6 +39,19 @@ public class PreschoolDbContext: DbContext
             .HasForeignKey(e => e.CreatedBy);
 
         modelBuilder.Entity<Attendance>()
+            .HasOne(a => a.Student)
+            .WithMany()
+            .HasForeignKey(a => a.ChildId);
+
+        // One entry per child and day.
+        modelBuilder.Entity<Attendance>()
+            .HasIndex(a => new { a.ChildId, a.AttendanceDate })
+            .IsUnique();
+
+        modelBuilder.Entity<Absence>()
+            .HasKey(a => new { a.ChildId, a.Date });
+
+        modelBuilder.Entity<Absence>()
             .HasOne(a => a.Student)
             .WithMany()
             .HasForeignKey(a => a.ChildId);

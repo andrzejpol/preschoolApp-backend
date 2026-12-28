@@ -98,6 +98,7 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/students")]
         [TestCase("GET", "/api/events")]
         [TestCase("GET", "/api/attendance/2026-01-15")]
+        [TestCase("PUT", "/api/attendance/2026-01-15")]
         [TestCase("GET", "/api/reviews/1")]
         [TestCase("GET", "/api/users")]
         [TestCase("PUT", "/api/users/5/role")]
@@ -105,6 +106,8 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/parents")]
         [TestCase("GET", "/api/children")]
         [TestCase("POST", "/api/children")]
+        [TestCase("PUT", "/api/children/1/absences/2999-01-01")]
+        [TestCase("DELETE", "/api/children/1/absences/2999-01-01")]
         [TestCase("PUT", "/api/teachers/2/groups")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
@@ -126,6 +129,13 @@ namespace PreschoolApp.Tests
         [TestCase("parent", "GET", "/api/children", HttpStatusCode.OK)]
         [TestCase("teacher", "GET", "/api/children", HttpStatusCode.Forbidden)]
         [TestCase("guest", "POST", "/api/children", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "PUT", "/api/children/1/absences/2999-01-01", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "PUT", "/api/children/1/absences/2999-01-01", HttpStatusCode.NoContent)]
+        [TestCase("parent", "PUT", "/api/children/1/absences/2020-01-01", HttpStatusCode.BadRequest)]
+        [TestCase("parent", "DELETE", "/api/children/1/absences/2020-01-01", HttpStatusCode.BadRequest)]
+        [TestCase("parent", "DELETE", "/api/children/1/absences/2999-01-01", HttpStatusCode.NoContent)]
+        [TestCase("otherparent", "PUT", "/api/children/1/absences/2999-01-01", HttpStatusCode.NotFound)]
+        [TestCase("otherparent", "DELETE", "/api/children/1/absences/2999-01-01", HttpStatusCode.NotFound)]
         [TestCase("teacher", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("parent", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
@@ -135,6 +145,9 @@ namespace PreschoolApp.Tests
         [TestCase("teacher", "DELETE", "/api/groups/1", HttpStatusCode.Forbidden)]
         [TestCase("admin", "DELETE", "/api/groups/1", HttpStatusCode.NoContent)]
         [TestCase("parent", "GET", "/api/attendance/2026-01-15", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "PUT", "/api/attendance/2026-01-15", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "GET", "/api/attendance/2026-01-15", HttpStatusCode.OK)]
+        [TestCase("teacher", "GET", "/api/attendance/yesterday", HttpStatusCode.BadRequest)]
         [TestCase("parent", "GET", "/api/reviews/student/1", HttpStatusCode.OK)]
         [TestCase("otherparent", "GET", "/api/reviews/student/1", HttpStatusCode.NotFound)]
         [TestCase("otherparent", "GET", "/api/reviews/1", HttpStatusCode.NotFound)]
@@ -385,6 +398,119 @@ namespace PreschoolApp.Tests
             await client.PutAsJsonAsync("/api/students/1/groups", groups);
             await client.PutAsJsonAsync("/api/students/1/status", new { status = "Rejected" });
             Assert.That(await GetGroupsOfJanAsync(client), Is.EqualTo(""));
+        }
+
+        private const string AttendanceUrl = "/api/attendance/2026-01-15";
+
+        // For example "Motylki: Jan True; Biedronki: ".
+        private static async Task<string> GetAttendanceAsync(HttpClient client, string url = AttendanceUrl)
+        {
+            var groups = await client.GetFromJsonAsync<JsonElement>(url);
+            return string.Join("; ", groups.EnumerateArray().Select(g =>
+                g.GetProperty("name").GetString() + ": " + string.Join(", ", g.GetProperty("children").EnumerateArray()
+                    .Select(c => $"{c.GetProperty("firstName").GetString()} {c.GetProperty("isPresent")}"))));
+        }
+
+        private static async Task SetGroupsOfJanAsync(HttpClient admin, params int[] groupIds) =>
+            await admin.PutAsJsonAsync("/api/students/1/groups", new { groupIds });
+
+        [Test]
+        public async Task Attendance_ShouldShowATeacherOnlyTheirGroups()
+        {
+            var admin = await LogInAsync("admin");
+            await SetGroupsOfJanAsync(admin, 1, 2);
+
+            Assert.That(await GetAttendanceAsync(await LogInAsync("teacher")), Is.EqualTo("Motylki: Jan "));
+            Assert.That(await GetAttendanceAsync(admin), Is.EqualTo("Biedronki: Jan ; Motylki: Jan "));
+        }
+
+        [Test]
+        public async Task Attendance_ShouldKeepOneEntryPerChildAndDay()
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1);
+            var teacher = await LogInAsync("teacher");
+
+            foreach (var isPresent in new[] { true, false })
+            {
+                var response = await teacher.PutAsJsonAsync(AttendanceUrl, new[] { new { childId = 1, isPresent } });
+
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+                Assert.That(await GetAttendanceAsync(teacher), Is.EqualTo($"Motylki: Jan {isPresent}"));
+            }
+
+            Assert.That(await GetAttendanceAsync(teacher, "/api/attendance/2026-01-16"), Is.EqualTo("Motylki: Jan "));
+            using var scope = _factory.Services.CreateScope();
+            Assert.That(scope.ServiceProvider.GetRequiredService<PreschoolDbContext>().Attendances.Count(), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task Attendance_ShouldRejectAChildFromAnotherGroup()
+        {
+            var admin = await LogInAsync("admin");
+            await SetGroupsOfJanAsync(admin, 2);
+            var entries = new[] { new { childId = 1, isPresent = true } };
+
+            var asTeacher = await (await LogInAsync("teacher")).PutAsJsonAsync(AttendanceUrl, entries);
+            Assert.That(asTeacher.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(await GetAttendanceAsync(admin), Is.EqualTo("Biedronki: Jan ; Motylki: "));
+
+            var asAdmin = await admin.PutAsJsonAsync(AttendanceUrl, entries);
+            Assert.That(asAdmin.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        }
+
+        [TestCase("/api/attendance/2999-01-01", "[{\"childId\":1,\"isPresent\":true}]", Description = "Future")]
+        [TestCase(AttendanceUrl, "[{\"childId\":999,\"isPresent\":true}]", Description = "Unknown child")]
+        [TestCase(AttendanceUrl, "[{\"childId\":1}]", Description = "Missing presence")]
+        public async Task Attendance_ShouldRejectInvalidRequests(string url, string json)
+        {
+            var client = await LogInAsync("admin");
+
+            var response = await client.PutAsync(url, new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
+
+        [Test]
+        public async Task Absence_ShouldBeVisibleToTheTeacherUntilWithdrawn()
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1);
+            var parent = await LogInAsync("parent");
+            var teacher = await LogInAsync("teacher");
+            var today = DateTime.Today.ToString("yyyy-MM-dd");
+            var url = $"/api/children/1/absences/{today}";
+
+            async Task<(string Absences, bool Reported)> GetStateAsync()
+            {
+                var children = await parent.GetFromJsonAsync<JsonElement>("/api/children");
+                var groups = await teacher.GetFromJsonAsync<JsonElement>($"/api/attendance/{today}");
+                var child = groups[0].GetProperty("children")[0];
+
+                // The teacher still has to mark the child.
+                Assert.That(child.GetProperty("isPresent").ValueKind, Is.EqualTo(JsonValueKind.Null));
+                return (string.Join(", ", children[0].GetProperty("absences").EnumerateArray().Select(d => d.GetString())),
+                    child.GetProperty("absenceReported").GetBoolean());
+            }
+
+            Assert.That(await GetStateAsync(), Is.EqualTo(("", false)));
+
+            // Reporting the same day twice is harmless.
+            await parent.PutAsync(url, null);
+            Assert.That((await parent.PutAsync(url, null)).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await GetStateAsync(), Is.EqualTo((today, true)));
+
+            await parent.DeleteAsync(url);
+            Assert.That(await GetStateAsync(), Is.EqualTo(("", false)));
+        }
+
+        [Test]
+        public async Task Absence_ShouldBeOnlyForAcceptedChildren()
+        {
+            var id = await ApplyForChildAsync();
+            var parent = await LogInAsync("otherparent");
+
+            var response = await parent.PutAsync($"/api/children/{id}/absences/2999-01-01", null);
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         }
 
         [Test]

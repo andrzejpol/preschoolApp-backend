@@ -1,9 +1,12 @@
+using PreschoolApp.DTO;
+
 namespace PreschoolApp.Services.Interfaces;
 
-using PreschoolApp.Models;
-
+// A teacher works only with their own groups; a null teacherId means an admin, who sees all of them.
 public interface IAttendanceService
 {
-    Task<List<Attendance>> GetAttendanceByDateAsync(DateTime date);
-    Task UpdateAttendanceAsync(List<Attendance> attendances);
+    Task<List<AttendanceGroupResponse>> GetAttendanceAsync(DateOnly date, int? teacherId);
+
+    // Returns false, and saves nothing, when any of the children is out of reach.
+    Task<bool> SetAttendanceAsync(DateOnly date, int? teacherId, IReadOnlyDictionary<int, bool> presence);
 }

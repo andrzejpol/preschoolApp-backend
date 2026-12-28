@@ -1,20 +1,8 @@
-using PreschoolApp.Models;
-
 namespace PreschoolApp.DTO;
 
-public record AttendanceResponse(
-    int AttendanceId,
-    int ChildId,
-    string FirstName,
-    string LastName,
-    DateOnly AttendanceDate,
-    bool IsPresent)
-{
-    public static AttendanceResponse From(Attendance attendance) => new(
-        attendance.AttendanceId,
-        attendance.ChildId,
-        attendance.Student.FirstName,
-        attendance.Student.LastName,
-        DateOnly.FromDateTime(attendance.AttendanceDate),
-        attendance.IsPresent);
-}
+// IsPresent is null until someone marks the child on that day.
+// AbsenceReported means that the parent said the child would not come.
+public record AttendanceChildResponse(
+    int Id, string FirstName, string LastName, bool? IsPresent, bool AbsenceReported);
+
+public record AttendanceGroupResponse(int Id, string Name, IReadOnlyList<AttendanceChildResponse> Children);
