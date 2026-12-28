@@ -103,6 +103,8 @@ namespace PreschoolApp.Tests
         [TestCase("PUT", "/api/users/5/role")]
         [TestCase("GET", "/api/teachers")]
         [TestCase("GET", "/api/parents")]
+        [TestCase("GET", "/api/children")]
+        [TestCase("POST", "/api/children")]
         [TestCase("PUT", "/api/teachers/2/groups")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
@@ -121,6 +123,11 @@ namespace PreschoolApp.Tests
         [TestCase("teacher", "GET", "/api/teachers", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "GET", "/api/parents", HttpStatusCode.Forbidden)]
         [TestCase("parent", "GET", "/api/parents", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "GET", "/api/children", HttpStatusCode.OK)]
+        [TestCase("teacher", "GET", "/api/children", HttpStatusCode.Forbidden)]
+        [TestCase("guest", "POST", "/api/children", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/teachers/2/groups", HttpStatusCode.Forbidden)]
         [TestCase("guest", "GET", "/api/groups", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "DELETE", "/api/groups/1", HttpStatusCode.Forbidden)]
@@ -254,6 +261,85 @@ namespace PreschoolApp.Tests
                         $"{c.GetProperty("firstName").GetString()} {c.GetProperty("age").GetInt32()}")));
 
             Assert.That(summary, Is.EquivalentTo(new[] { "parent: Jan 4", "otherparent: ", "guest: " }));
+        }
+
+        // Applies for a child as "otherparent" and returns its id.
+        private async Task<int> ApplyForChildAsync()
+        {
+            var parent = await LogInAsync("otherparent");
+            var response = await parent.PostAsJsonAsync("/api/children", new
+            {
+                firstName = "Zosia", lastName = "Test", dateOfBirth = "2022-05-05",
+                // Ignored: the parent comes from the token and the status is always Pending.
+                parentId = 3, status = "Approved"
+            });
+            var child = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+            Assert.That(child.GetProperty("status").GetString(), Is.EqualTo("Pending"));
+            return child.GetProperty("id").GetInt32();
+        }
+
+        private static async Task<string[]> GetNamesAsync(HttpClient client, string url)
+        {
+            var people = await client.GetFromJsonAsync<JsonElement>(url);
+            return people.EnumerateArray()
+                .Select(p => $"{p.GetProperty("firstName").GetString()}: {p.GetProperty("status").GetString()}")
+                .ToArray();
+        }
+
+        [Test]
+        public async Task Application_ShouldBeVisibleOnlyToItsParentAndAdmins()
+        {
+            var id = await ApplyForChildAsync();
+
+            Assert.That(await GetNamesAsync(await LogInAsync("otherparent"), "/api/children"), Is.EqualTo(new[] { "Zosia: Pending" }));
+            Assert.That(await GetNamesAsync(await LogInAsync("parent"), "/api/children"), Is.EqualTo(new[] { "Jan: Approved" }));
+            Assert.That(await GetNamesAsync(await LogInAsync("admin"), "/api/students"),
+                Is.EquivalentTo(new[] { "Jan: Approved", "Zosia: Pending" }));
+
+            var teacher = await LogInAsync("teacher");
+            Assert.That(await GetNamesAsync(teacher, "/api/students"), Is.EqualTo(new[] { "Jan: Approved" }));
+            Assert.That((await teacher.GetAsync($"/api/students/{id}")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            var review = await teacher.PostAsJsonAsync("/api/reviews", new { studentId = id, content = "Too early" });
+            Assert.That(review.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
+
+        [TestCase("Approved", 2)]
+        [TestCase("Rejected", 1)]
+        public async Task UpdateStatus_ShouldDecideWhetherTeachersSeeTheChild(string status, int visibleToTeacher)
+        {
+            var id = await ApplyForChildAsync();
+            var admin = await LogInAsync("admin");
+
+            var response = await admin.PutAsJsonAsync($"/api/students/{id}/status", new { status });
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await GetNamesAsync(await LogInAsync("otherparent"), "/api/children"), Is.EqualTo(new[] { $"Zosia: {status}" }));
+            Assert.That(await GetNamesAsync(await LogInAsync("teacher"), "/api/students"), Has.Length.EqualTo(visibleToTeacher));
+        }
+
+        [TestCase("/api/students/999/status", "Approved", HttpStatusCode.NotFound)]
+        [TestCase("/api/students/1/status", "Maybe", HttpStatusCode.BadRequest)]
+        [TestCase("/api/students/1/status", null, HttpStatusCode.BadRequest)]
+        public async Task UpdateStatus_ShouldRejectInvalidRequests(string url, string? status, HttpStatusCode expected)
+        {
+            var client = await LogInAsync("admin");
+
+            var response = await client.PutAsJsonAsync(url, new { status });
+
+            Assert.That(response.StatusCode, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task AddChild_ShouldRejectAFutureDateOfBirth()
+        {
+            var client = await LogInAsync("parent");
+
+            var response = await client.PostAsJsonAsync("/api/children",
+                new { firstName = "Zosia", lastName = "Test", dateOfBirth = "2999-01-01" });
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         }
 
         [Test]

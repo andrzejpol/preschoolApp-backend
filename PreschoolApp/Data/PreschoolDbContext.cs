@@ -43,6 +43,10 @@ public class PreschoolDbContext: DbContext
             .HasForeignKey(a => a.ChildId);
 
         modelBuilder.Entity<Student>()
+            .Property(s => s.Status)
+            .HasConversion<string>();
+
+        modelBuilder.Entity<Student>()
             .HasOne(c => c.Parent)
             .WithMany()
             .HasForeignKey(c => c.ParentId);

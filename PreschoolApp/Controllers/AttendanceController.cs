@@ -33,7 +33,7 @@ public class AttendanceController : ControllerBase
     {
         foreach (var childId in request.Select(a => a.ChildId!.Value).Distinct())
         {
-            if (await _studentService.GetStudentByIdAsync(childId) == null)
+            if (await _studentService.GetStudentByIdAsync(childId) is not { Status: Student.EnrollmentStatus.Approved })
             {
                 return BadRequest(new { message = $"Student {childId} not found." });
             }

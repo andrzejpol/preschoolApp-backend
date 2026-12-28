@@ -26,14 +26,14 @@ public class StudentsController : ControllerBase
     public async Task<IActionResult> GetAllStudents()
     {
         var students = await _studentService.GetAllStudentsAsync();
-        return Ok(students.Select(StudentResponse.From));
+        return Ok(students.Where(CanSee).Select(StudentResponse.From));
     }
 
     [HttpGet("{id}")]
     public async Task<IActionResult> GetStudent(int id)
     {
         var student = await _studentService.GetStudentByIdAsync(id);
-        if (student == null) return NotFound();
+        if (student == null || !CanSee(student)) return NotFound();
         return Ok(StudentResponse.From(student));
     }
 
@@ -59,6 +59,15 @@ public class StudentsController : ControllerBase
     }
 
     [Authorize(Roles = Roles.Admin)]
+    [HttpPut("{id}/status")]
+    public async Task<IActionResult> UpdateStatus(int id, [FromBody] UpdateStudentStatusRequest request)
+    {
+        var success = await _studentService.UpdateStatusAsync(id, request.Status!.Value);
+        if (!success) return NotFound();
+        return NoContent();
+    }
+
+    [Authorize(Roles = Roles.Admin)]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteStudent(int id)
     {
@@ -66,6 +75,10 @@ public class StudentsController : ControllerBase
         if (!success) return NotFound();
         return NoContent();
     }
+
+    // Applications are for admins only; teachers see the children who were accepted.
+    private bool CanSee(Student student) =>
+        student.Status == Student.EnrollmentStatus.Approved || User.IsInRole(Roles.Admin);
 
     private BadRequestObjectResult UnknownParent() => BadRequest(new { message = "Parent not found." });
 }

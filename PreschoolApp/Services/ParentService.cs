@@ -32,7 +32,7 @@ public class ParentService : IParentService
                 p.Id, p.FirstName, p.LastName, p.Email,
                 children[p.Id]
                     .OrderBy(c => c.FirstName)
-                    .Select(c => new ChildResponse(c.StudentId, c.FirstName, c.LastName, c.Age))
+                    .Select(ChildResponse.From)
                     .ToList()))
             .ToList();
     }

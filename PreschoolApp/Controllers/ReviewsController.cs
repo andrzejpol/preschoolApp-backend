@@ -27,7 +27,7 @@ public class ReviewsController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> AddReview([FromBody] AddReviewRequest request)
     {
-        if (await _studentService.GetStudentByIdAsync(request.StudentId) == null)
+        if (await _studentService.GetStudentByIdAsync(request.StudentId) is not { Status: Student.EnrollmentStatus.Approved })
         {
             return BadRequest(new { message = "Student not found." });
         }

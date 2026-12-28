@@ -9,6 +9,7 @@ public record StudentResponse(
     DateOnly DateOfBirth,
     int Age,
     PersonResponse Parent,
+    string Status,
     List<int> GroupIds)
 {
     public static StudentResponse From(Student student) => new(
@@ -18,5 +19,6 @@ public record StudentResponse(
         DateOnly.FromDateTime(student.DateOfBirth),
         student.Age,
         PersonResponse.From(student.Parent),
+        student.Status.ToString(),
         student.StudentGroups?.Select(sg => sg.GroupId).ToList() ?? []);
 }

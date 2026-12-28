@@ -4,6 +4,13 @@ namespace PreschoolApp.Models;
 
 public class Student
 {
+    public enum EnrollmentStatus
+    {
+        Pending,
+        Approved,
+        Rejected
+    }
+
     public int StudentId { get; set; }
     [Required]
     [MaxLength(50)]
@@ -27,6 +34,8 @@ public class Student
     [Required]
     public int ParentId { get; set; }
     public User Parent { get; set; }
+    // A parent's application starts as Pending and an admin decides about it.
+    public EnrollmentStatus Status { get; set; } = EnrollmentStatus.Approved;
     public ICollection<StudentGroup>? StudentGroups { get; set; } = new List<StudentGroup>();
     public ICollection<Review>? Reviews { get; set; } = new List<Review>();
     

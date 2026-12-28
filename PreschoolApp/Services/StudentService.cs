@@ -19,6 +19,15 @@ public class StudentService : IStudentService
         return await _context.Students
             .Include(s => s.Parent)
             .Include(s => s.StudentGroups)
+            .OrderBy(s => s.LastName).ThenBy(s => s.FirstName)
+            .ToListAsync();
+    }
+
+    public async Task<List<Student>> GetStudentsOfParentAsync(int parentId)
+    {
+        return await _context.Students
+            .Where(s => s.ParentId == parentId)
+            .OrderBy(s => s.StudentId)
             .ToListAsync();
     }
 
@@ -47,6 +56,16 @@ public class StudentService : IStudentService
         existingStudent.DateOfBirth = updatedStudent.DateOfBirth;
         existingStudent.ParentId = updatedStudent.ParentId;
 
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<bool> UpdateStatusAsync(int studentId, Student.EnrollmentStatus status)
+    {
+        var student = await _context.Students.FindAsync(studentId);
+        if (student == null) return false;
+
+        student.Status = status;
         await _context.SaveChangesAsync();
         return true;
     }
