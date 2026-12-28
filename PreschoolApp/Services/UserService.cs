@@ -86,6 +86,13 @@ public class UserService : IUserService
         if (user is null) return false;
 
         user.Role = role;
+        if (role != User.UserRole.Teacher)
+        {
+            // Someone who is no longer a teacher must not stay listed as a group's supervisor.
+            var links = _applicationDbContext.Set<TeacherGroup>();
+            links.RemoveRange(await links.Where(tg => tg.TeacherId == id).ToListAsync());
+        }
+
         await _applicationDbContext.SaveChangesAsync();
         return true;
     }

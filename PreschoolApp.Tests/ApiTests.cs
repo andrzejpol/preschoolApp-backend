@@ -66,6 +66,7 @@ namespace PreschoolApp.Tests
                 DateOfBirth = DateTime.UtcNow.AddYears(-4)
             });
             db.Reviews.Add(new Review { Id = 1, StudentId = 1, UserId = 2, Content = "Great progress" });
+            db.Groups.Add(new Group { Id = 2, Name = "Biedronki" });
             db.Groups.Add(new Group { Id = 1, Name = "Motylki", TeacherGroups = [new TeacherGroup { Teacher = teacher }] });
             db.SaveChanges();
         }
@@ -100,6 +101,8 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/reviews/1")]
         [TestCase("GET", "/api/users")]
         [TestCase("PUT", "/api/users/5/role")]
+        [TestCase("GET", "/api/teachers")]
+        [TestCase("PUT", "/api/teachers/2/groups")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
             var response = await _factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
@@ -114,6 +117,8 @@ namespace PreschoolApp.Tests
         [TestCase("admin", "GET", "/api/users", HttpStatusCode.OK)]
         [TestCase("teacher", "GET", "/api/users", HttpStatusCode.Forbidden)]
         [TestCase("guest", "PUT", "/api/users/5/role", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "GET", "/api/teachers", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "PUT", "/api/teachers/2/groups", HttpStatusCode.Forbidden)]
         [TestCase("guest", "GET", "/api/groups", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "DELETE", "/api/groups/1", HttpStatusCode.Forbidden)]
         [TestCase("admin", "DELETE", "/api/groups/1", HttpStatusCode.NoContent)]
@@ -135,6 +140,7 @@ namespace PreschoolApp.Tests
         [TestCase("/api/reviews/student/1")]
         [TestCase("/api/groups")]
         [TestCase("/api/users")]
+        [TestCase("/api/teachers")]
         public async Task Responses_ShouldNotContainPasswordData(string url)
         {
             var client = await LogInAsync("admin");
@@ -170,6 +176,65 @@ namespace PreschoolApp.Tests
             var response = await client.PutAsJsonAsync($"/api/users/{id}/role", new { role });
 
             Assert.That(response.StatusCode, Is.EqualTo(expected));
+        }
+
+        private static async Task<string[]> GetTeachersAsync(HttpClient client)
+        {
+            var teachers = await client.GetFromJsonAsync<JsonElement>("/api/teachers");
+            return teachers.EnumerateArray()
+                .Select(t => t.GetProperty("firstName").GetString() + ": " + string.Join(", ",
+                    t.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("name").GetString())))
+                .ToArray();
+        }
+
+        [Test]
+        public async Task Teachers_ShouldBeUsersWithTheTeacherRole()
+        {
+            var client = await LogInAsync("admin");
+
+            Assert.That(await GetTeachersAsync(client), Is.EqualTo(new[] { "teacher: Motylki" }));
+
+            await client.PutAsJsonAsync("/api/users/5/role", new { role = "Teacher" });
+
+            Assert.That(await GetTeachersAsync(client), Is.EquivalentTo(new[] { "teacher: Motylki", "guest: " }));
+        }
+
+        [TestCase(new[] { 1, 2 }, "teacher: Biedronki, Motylki")]
+        [TestCase(new[] { 2, 2 }, "teacher: Biedronki")]
+        [TestCase(new int[0], "teacher: ")]
+        public async Task SetGroups_ShouldReplaceTheGroups(int[] groupIds, string expected)
+        {
+            var client = await LogInAsync("admin");
+
+            var response = await client.PutAsJsonAsync("/api/teachers/2/groups", new { groupIds });
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await GetTeachersAsync(client), Is.EqualTo(new[] { expected }));
+        }
+
+        [TestCase(3, "{\"groupIds\":[1]}", HttpStatusCode.NotFound, Description = "Not a teacher")]
+        [TestCase(2, "{\"groupIds\":[1,999]}", HttpStatusCode.BadRequest, Description = "Unknown group")]
+        [TestCase(2, "{}", HttpStatusCode.BadRequest, Description = "Missing list")]
+        public async Task SetGroups_ShouldRejectInvalidRequests(int id, string json, HttpStatusCode expected)
+        {
+            var client = await LogInAsync("admin");
+
+            var response = await client.PutAsync($"/api/teachers/{id}/groups",
+                new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+            Assert.That(response.StatusCode, Is.EqualTo(expected));
+            Assert.That(await GetTeachersAsync(client), Is.EqualTo(new[] { "teacher: Motylki" }));
+        }
+
+        [Test]
+        public async Task UpdateRole_ShouldTakeGroupsFromAFormerTeacher()
+        {
+            var client = await LogInAsync("admin");
+
+            await client.PutAsJsonAsync("/api/users/2/role", new { role = "Parent" });
+            var groups = await client.GetFromJsonAsync<JsonElement>("/api/groups");
+
+            Assert.That(groups.EnumerateArray().Select(g => g.GetProperty("supervisor").GetString()), Is.All.Empty);
         }
 
         [Test]
