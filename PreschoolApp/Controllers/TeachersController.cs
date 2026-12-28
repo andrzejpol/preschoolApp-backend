@@ -22,11 +22,11 @@ public class TeachersController : ControllerBase
     public async Task<IActionResult> GetTeachers() => Ok(await _teacherService.GetTeachersAsync());
 
     [HttpPut("{id}/groups")]
-    public async Task<IActionResult> SetGroups(int id, [FromBody] TeacherGroupsRequest request)
+    public async Task<IActionResult> SetGroups(int id, [FromBody] GroupIdsRequest request)
     {
         return await _teacherService.SetGroupsAsync(id, request.GroupIds!) switch
         {
-            SetGroupsResult.TeacherNotFound => NotFound(),
+            SetGroupsResult.PersonNotFound => NotFound(),
             SetGroupsResult.GroupNotFound => BadRequest(new { message = "One of the groups does not exist." }),
             _ => NoContent()
         };

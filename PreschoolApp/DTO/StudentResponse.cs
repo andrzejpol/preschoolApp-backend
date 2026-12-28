@@ -10,7 +10,7 @@ public record StudentResponse(
     int Age,
     PersonResponse Parent,
     string Status,
-    List<int> GroupIds)
+    List<GroupNameResponse> Groups)
 {
     public static StudentResponse From(Student student) => new(
         student.StudentId,
@@ -20,5 +20,8 @@ public record StudentResponse(
         student.Age,
         PersonResponse.From(student.Parent),
         student.Status.ToString(),
-        student.StudentGroups?.Select(sg => sg.GroupId).ToList() ?? []);
+        student.StudentGroups?
+            .Select(sg => new GroupNameResponse(sg.GroupId, sg.Group.Name))
+            .OrderBy(g => g.Name)
+            .ToList() ?? []);
 }

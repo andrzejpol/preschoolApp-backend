@@ -5,7 +5,7 @@ namespace PreschoolApp.Services.Interfaces;
 public enum SetGroupsResult
 {
     Saved,
-    TeacherNotFound,
+    PersonNotFound,
     GroupNotFound
 }
 

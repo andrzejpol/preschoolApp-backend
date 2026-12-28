@@ -128,6 +128,8 @@ namespace PreschoolApp.Tests
         [TestCase("guest", "POST", "/api/children", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("parent", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/teachers/2/groups", HttpStatusCode.Forbidden)]
         [TestCase("guest", "GET", "/api/groups", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "DELETE", "/api/groups/1", HttpStatusCode.Forbidden)]
@@ -329,6 +331,60 @@ namespace PreschoolApp.Tests
             var response = await client.PutAsJsonAsync(url, new { status });
 
             Assert.That(response.StatusCode, Is.EqualTo(expected));
+        }
+
+        private static async Task<string> GetGroupsOfJanAsync(HttpClient client)
+        {
+            var student = await client.GetFromJsonAsync<JsonElement>("/api/students/1");
+            return string.Join(", ", student.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("name").GetString()));
+        }
+
+        [Test]
+        public async Task SetStudentGroups_ShouldReplaceTheGroups()
+        {
+            var client = await LogInAsync("admin");
+
+            foreach (var (groupIds, expected) in new[]
+                     {
+                         (new[] { 1 }, "Motylki"), (new[] { 1, 2, 2 }, "Biedronki, Motylki"),
+                         (new[] { 2 }, "Biedronki"), (Array.Empty<int>(), "")
+                     })
+            {
+                var response = await client.PutAsJsonAsync("/api/students/1/groups", new { groupIds });
+
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+                Assert.That(await GetGroupsOfJanAsync(client), Is.EqualTo(expected));
+            }
+        }
+
+        [TestCase(999, "{\"groupIds\":[1]}", HttpStatusCode.NotFound)]
+        [TestCase(1, "{\"groupIds\":[2,999]}", HttpStatusCode.BadRequest)]
+        [TestCase(1, "{}", HttpStatusCode.BadRequest)]
+        public async Task SetStudentGroups_ShouldRejectInvalidRequests(int id, string json, HttpStatusCode expected)
+        {
+            var client = await LogInAsync("admin");
+            await client.PutAsJsonAsync("/api/students/1/groups", new { groupIds = new[] { 1 } });
+
+            var response = await client.PutAsync($"/api/students/{id}/groups",
+                new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+            Assert.That(response.StatusCode, Is.EqualTo(expected));
+            Assert.That(await GetGroupsOfJanAsync(client), Is.EqualTo("Motylki"));
+        }
+
+        [Test]
+        public async Task Groups_ShouldBeOnlyForAcceptedChildren()
+        {
+            var id = await ApplyForChildAsync();
+            var client = await LogInAsync("admin");
+            var groups = new { groupIds = new[] { 1 } };
+
+            var response = await client.PutAsJsonAsync($"/api/students/{id}/groups", groups);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+
+            await client.PutAsJsonAsync("/api/students/1/groups", groups);
+            await client.PutAsJsonAsync("/api/students/1/status", new { status = "Rejected" });
+            Assert.That(await GetGroupsOfJanAsync(client), Is.EqualTo(""));
         }
 
         [Test]

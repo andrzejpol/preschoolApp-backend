@@ -68,6 +68,18 @@ public class StudentsController : ControllerBase
     }
 
     [Authorize(Roles = Roles.Admin)]
+    [HttpPut("{id}/groups")]
+    public async Task<IActionResult> SetGroups(int id, [FromBody] GroupIdsRequest request)
+    {
+        return await _studentService.SetGroupsAsync(id, request.GroupIds!) switch
+        {
+            SetGroupsResult.PersonNotFound => NotFound(),
+            SetGroupsResult.GroupNotFound => BadRequest(new { message = "One of the groups does not exist." }),
+            _ => NoContent()
+        };
+    }
+
+    [Authorize(Roles = Roles.Admin)]
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteStudent(int id)
     {

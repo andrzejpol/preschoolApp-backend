@@ -27,7 +27,7 @@ public class TeacherService : ITeacherService
         var links = await _dbContext.Set<TeacherGroup>()
             .Select(tg => new { tg.TeacherId, tg.Group.Id, tg.Group.Name })
             .ToListAsync();
-        var groups = links.ToLookup(link => link.TeacherId, link => new TeacherGroupResponse(link.Id, link.Name));
+        var groups = links.ToLookup(link => link.TeacherId, link => new GroupNameResponse(link.Id, link.Name));
 
         return teachers
             .Select(t => new TeacherResponse(
@@ -39,7 +39,7 @@ public class TeacherService : ITeacherService
     {
         var isTeacher = await _dbContext.Users
             .AnyAsync(u => u.Id == teacherId && u.Role == User.UserRole.Teacher);
-        if (!isTeacher) return SetGroupsResult.TeacherNotFound;
+        if (!isTeacher) return SetGroupsResult.PersonNotFound;
 
         var wanted = groupIds.ToHashSet();
         var existing = await _dbContext.Groups.CountAsync(g => wanted.Contains(g.Id));
