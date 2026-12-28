@@ -14,6 +14,9 @@ namespace PreschoolApp.Controllers;
 [Route("api/children")]
 public class ChildrenController : ControllerBase
 {
+    // Keeps one request from filling the table by mistake; longer absences take several reports.
+    private const int MaxDaysAtOnce = 62;
+
     private readonly IStudentService _studentService;
     private readonly IAbsenceService _absenceService;
 
@@ -41,19 +44,23 @@ public class ChildrenController : ControllerBase
         return StatusCode(StatusCodes.Status201Created, MyChildResponse.From(child, []));
     }
 
-    [HttpPut("{id}/absences/{date}")]
-    public async Task<IActionResult> ReportAbsence(int id, DateOnly date)
+    [HttpPut("{id}/absences")]
+    public async Task<IActionResult> ReportAbsence(int id, [FromBody] AbsenceRequest request)
     {
-        if (date < Today) return PastDay();
-        return await _absenceService.ReportAsync(User.GetUserId(), id, date) ? NoContent() : NotFound();
+        var (from, to) = (request.From!.Value, request.To!.Value);
+        if (to.DayNumber - from.DayNumber >= MaxDaysAtOnce)
+        {
+            return BadRequest(new { message = $"Report up to {MaxDaysAtOnce} days at once." });
+        }
+
+        return await _absenceService.ReportAsync(User.GetUserId(), id, from, to) ? NoContent() : NotFound();
     }
 
-    [HttpDelete("{id}/absences/{date}")]
-    public async Task<IActionResult> WithdrawAbsence(int id, DateOnly date)
+    [HttpDelete("{id}/absences")]
+    public async Task<IActionResult> WithdrawAbsence(int id, [FromQuery] AbsenceRequest request)
     {
-        if (date < Today) return PastDay();
-        return await _absenceService.WithdrawAsync(User.GetUserId(), id, date) ? NoContent() : NotFound();
+        var withdrawn = await _absenceService.WithdrawAsync(
+            User.GetUserId(), id, request.From!.Value, request.To!.Value);
+        return withdrawn ? NoContent() : NotFound();
     }
-
-    private BadRequestObjectResult PastDay() => BadRequest(new { message = "Past days cannot be changed." });
 }

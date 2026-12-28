@@ -106,8 +106,8 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/parents")]
         [TestCase("GET", "/api/children")]
         [TestCase("POST", "/api/children")]
-        [TestCase("PUT", "/api/children/1/absences/2999-01-01")]
-        [TestCase("DELETE", "/api/children/1/absences/2999-01-01")]
+        [TestCase("PUT", "/api/children/1/absences")]
+        [TestCase("DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-01-01")]
         [TestCase("PUT", "/api/teachers/2/groups")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
@@ -129,13 +129,11 @@ namespace PreschoolApp.Tests
         [TestCase("parent", "GET", "/api/children", HttpStatusCode.OK)]
         [TestCase("teacher", "GET", "/api/children", HttpStatusCode.Forbidden)]
         [TestCase("guest", "POST", "/api/children", HttpStatusCode.Forbidden)]
-        [TestCase("teacher", "PUT", "/api/children/1/absences/2999-01-01", HttpStatusCode.Forbidden)]
-        [TestCase("parent", "PUT", "/api/children/1/absences/2999-01-01", HttpStatusCode.NoContent)]
-        [TestCase("parent", "PUT", "/api/children/1/absences/2020-01-01", HttpStatusCode.BadRequest)]
-        [TestCase("parent", "DELETE", "/api/children/1/absences/2020-01-01", HttpStatusCode.BadRequest)]
-        [TestCase("parent", "DELETE", "/api/children/1/absences/2999-01-01", HttpStatusCode.NoContent)]
-        [TestCase("otherparent", "PUT", "/api/children/1/absences/2999-01-01", HttpStatusCode.NotFound)]
-        [TestCase("otherparent", "DELETE", "/api/children/1/absences/2999-01-01", HttpStatusCode.NotFound)]
+        [TestCase("teacher", "PUT", "/api/children/1/absences", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "DELETE", "/api/children/1/absences", HttpStatusCode.BadRequest)]
+        [TestCase("parent", "DELETE", "/api/children/1/absences?from=2020-01-01&to=2999-01-01", HttpStatusCode.BadRequest)]
+        [TestCase("parent", "DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-12-31", HttpStatusCode.NoContent)]
+        [TestCase("otherparent", "DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-01-01", HttpStatusCode.NotFound)]
         [TestCase("teacher", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("parent", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
@@ -477,7 +475,7 @@ namespace PreschoolApp.Tests
             var parent = await LogInAsync("parent");
             var teacher = await LogInAsync("teacher");
             var today = DateTime.Today.ToString("yyyy-MM-dd");
-            var url = $"/api/children/1/absences/{today}";
+            var day = new { from = today, to = today };
 
             async Task<(string Absences, bool Reported)> GetStateAsync()
             {
@@ -494,12 +492,50 @@ namespace PreschoolApp.Tests
             Assert.That(await GetStateAsync(), Is.EqualTo(("", false)));
 
             // Reporting the same day twice is harmless.
-            await parent.PutAsync(url, null);
-            Assert.That((await parent.PutAsync(url, null)).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            await parent.PutAsJsonAsync("/api/children/1/absences", day);
+            var repeated = await parent.PutAsJsonAsync("/api/children/1/absences", day);
+            Assert.That(repeated.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
             Assert.That(await GetStateAsync(), Is.EqualTo((today, true)));
 
-            await parent.DeleteAsync(url);
+            await parent.DeleteAsync($"/api/children/1/absences?from={today}&to={today}");
             Assert.That(await GetStateAsync(), Is.EqualTo(("", false)));
+        }
+
+        [Test]
+        public async Task Absence_ShouldCoverARangeAndAllowWithdrawingAPart()
+        {
+            var parent = await LogInAsync("parent");
+
+            async Task<string> GetDaysAsync()
+            {
+                var children = await parent.GetFromJsonAsync<JsonElement>("/api/children");
+                return string.Join(" ", children[0].GetProperty("absences").EnumerateArray().Select(d => d.GetString()![5..]));
+            }
+
+            await parent.PutAsJsonAsync("/api/children/1/absences", new { from = "2999-01-30", to = "2999-02-02" });
+            Assert.That(await GetDaysAsync(), Is.EqualTo("01-30 01-31 02-01 02-02"));
+
+            // An overlapping report only adds the missing days.
+            await parent.PutAsJsonAsync("/api/children/1/absences", new { from = "2999-02-01", to = "2999-02-03" });
+            Assert.That(await GetDaysAsync(), Is.EqualTo("01-30 01-31 02-01 02-02 02-03"));
+
+            await parent.DeleteAsync("/api/children/1/absences?from=2999-01-31&to=2999-02-01");
+            Assert.That(await GetDaysAsync(), Is.EqualTo("01-30 02-02 02-03"));
+        }
+
+        [TestCase("parent", "2020-01-01", "2999-01-01", HttpStatusCode.BadRequest, Description = "Past")]
+        [TestCase("parent", "2999-01-02", "2999-01-01", HttpStatusCode.BadRequest, Description = "Reversed")]
+        [TestCase("parent", "2999-01-01", null, HttpStatusCode.BadRequest, Description = "No last day")]
+        [TestCase("parent", "2999-01-01", "2999-03-04", HttpStatusCode.BadRequest, Description = "63 days")]
+        [TestCase("parent", "2999-01-01", "2999-03-03", HttpStatusCode.NoContent, Description = "62 days")]
+        [TestCase("otherparent", "2999-01-01", "2999-01-01", HttpStatusCode.NotFound, Description = "Someone else's child")]
+        public async Task ReportAbsence_ShouldValidateTheRange(string user, string from, string? to, HttpStatusCode expected)
+        {
+            var client = await LogInAsync(user);
+
+            var response = await client.PutAsJsonAsync("/api/children/1/absences", new { from, to });
+
+            Assert.That(response.StatusCode, Is.EqualTo(expected));
         }
 
         [Test]
@@ -508,7 +544,7 @@ namespace PreschoolApp.Tests
             var id = await ApplyForChildAsync();
             var parent = await LogInAsync("otherparent");
 
-            var response = await parent.PutAsync($"/api/children/{id}/absences/2999-01-01", null);
+            var response = await parent.PutAsJsonAsync($"/api/children/{id}/absences", new { from = "2999-01-01", to = "2999-01-01" });
 
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         }
