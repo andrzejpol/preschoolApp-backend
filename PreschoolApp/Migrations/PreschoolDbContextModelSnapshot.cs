@@ -60,6 +60,24 @@ namespace PreschoolApp.Migrations
                     b.ToTable("Attendances");
                 });
 
+            modelBuilder.Entity("PreschoolApp.Models.ConversationRead", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ChildId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LastReadMessageId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "ChildId");
+
+                    b.HasIndex("ChildId");
+
+                    b.ToTable("ConversationReads");
+                });
+
             modelBuilder.Entity("PreschoolApp.Models.Event", b =>
                 {
                     b.Property<int>("EventId")
@@ -127,12 +145,13 @@ namespace PreschoolApp.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("ChildId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Content")
                         .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("ReceiverId")
-                        .HasColumnType("integer");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<int>("SenderId")
                         .HasColumnType("integer");
@@ -142,11 +161,11 @@ namespace PreschoolApp.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ReceiverId");
-
                     b.HasIndex("SenderId");
 
-                    b.ToTable("Message");
+                    b.HasIndex("ChildId", "Id");
+
+                    b.ToTable("Messages");
                 });
 
             modelBuilder.Entity("PreschoolApp.Models.Review", b =>
@@ -372,6 +391,25 @@ namespace PreschoolApp.Migrations
                     b.Navigation("Student");
                 });
 
+            modelBuilder.Entity("PreschoolApp.Models.ConversationRead", b =>
+                {
+                    b.HasOne("PreschoolApp.Models.Student", "Child")
+                        .WithMany()
+                        .HasForeignKey("ChildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PreschoolApp.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Child");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("PreschoolApp.Models.Event", b =>
                 {
                     b.HasOne("PreschoolApp.Models.User", "CreatedByUser")
@@ -385,10 +423,10 @@ namespace PreschoolApp.Migrations
 
             modelBuilder.Entity("PreschoolApp.Models.Message", b =>
                 {
-                    b.HasOne("PreschoolApp.Models.User", "Receiver")
-                        .WithMany("ReceivedMessages")
-                        .HasForeignKey("ReceiverId")
-                        .OnDelete(DeleteBehavior.Restrict)
+                    b.HasOne("PreschoolApp.Models.Student", "Child")
+                        .WithMany()
+                        .HasForeignKey("ChildId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
                     b.HasOne("PreschoolApp.Models.User", "Sender")
@@ -397,7 +435,7 @@ namespace PreschoolApp.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.Navigation("Receiver");
+                    b.Navigation("Child");
 
                     b.Navigation("Sender");
                 });
@@ -514,8 +552,6 @@ namespace PreschoolApp.Migrations
             modelBuilder.Entity("PreschoolApp.Models.User", b =>
                 {
                     b.Navigation("Children");
-
-                    b.Navigation("ReceivedMessages");
 
                     b.Navigation("Reviews");
 

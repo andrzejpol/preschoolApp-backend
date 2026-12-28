@@ -28,6 +28,5 @@ public class User: BaseEntity
     public ICollection<TeacherSubject>? TeacherSubjects { get; set; }
     public ICollection<TeacherGroup>? TeacherGroups { get; set; }
     public ICollection<Message> SentMessages { get; set; } = new List<Message>();
-    public ICollection<Message> ReceivedMessages { get; set; } = new List<Message>();
     public DateTime? CreatedAt { get; set; }
 }

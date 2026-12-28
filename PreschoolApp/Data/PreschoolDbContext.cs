@@ -14,6 +14,8 @@ public class PreschoolDbContext: DbContext
     public DbSet<Attendance> Attendances { get; set; }
     public DbSet<Absence> Absences { get; set; }
     public DbSet<Review> Reviews { get; set; }
+    public DbSet<Message> Messages { get; set; }
+    public DbSet<ConversationRead> ConversationReads { get; set; }
     
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -110,10 +112,26 @@ public class PreschoolDbContext: DbContext
             .HasForeignKey(m => m.SenderId)
             .OnDelete(DeleteBehavior.Restrict);
         
-        modelBuilder.Entity<User>()
-            .HasMany(u => u.ReceivedMessages)
-            .WithOne(m => m.Receiver)
-            .HasForeignKey(m => m.ReceiverId)
-            .OnDelete(DeleteBehavior.Restrict); 
+        modelBuilder.Entity<Message>()
+            .HasOne(m => m.Child)
+            .WithMany()
+            .HasForeignKey(m => m.ChildId);
+
+        // Every query asks for the newest messages of a child.
+        modelBuilder.Entity<Message>()
+            .HasIndex(m => new { m.ChildId, m.Id });
+
+        modelBuilder.Entity<ConversationRead>()
+            .HasKey(r => new { r.UserId, r.ChildId });
+
+        modelBuilder.Entity<ConversationRead>()
+            .HasOne(r => r.User)
+            .WithMany()
+            .HasForeignKey(r => r.UserId);
+
+        modelBuilder.Entity<ConversationRead>()
+            .HasOne(r => r.Child)
+            .WithMany()
+            .HasForeignKey(r => r.ChildId);
     }
 }

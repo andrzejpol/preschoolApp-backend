@@ -109,6 +109,8 @@ namespace PreschoolApp.Tests
         [TestCase("PUT", "/api/children/1/absences")]
         [TestCase("DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-01-01")]
         [TestCase("PUT", "/api/teachers/2/groups")]
+        [TestCase("GET", "/api/conversations")]
+        [TestCase("POST", "/api/conversations/1/messages")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
             var response = await _factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
@@ -135,6 +137,11 @@ namespace PreschoolApp.Tests
         [TestCase("parent", "DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-12-31", HttpStatusCode.NoContent)]
         [TestCase("otherparent", "DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-01-01", HttpStatusCode.NotFound)]
         [TestCase("teacher", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
+        [TestCase("admin", "GET", "/api/conversations", HttpStatusCode.Forbidden)]
+        [TestCase("admin", "GET", "/api/conversations/1/messages", HttpStatusCode.Forbidden)]
+        [TestCase("guest", "GET", "/api/conversations/unread", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "GET", "/api/conversations/1/messages", HttpStatusCode.OK)]
+        [TestCase("otherparent", "GET", "/api/conversations/1/messages", HttpStatusCode.NotFound)]
         [TestCase("parent", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
         [TestCase("parent", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
@@ -547,6 +554,138 @@ namespace PreschoolApp.Tests
             var response = await parent.PutAsJsonAsync($"/api/children/{id}/absences", new { from = "2999-01-01", to = "2999-01-01" });
 
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        }
+
+        private const string MessagesUrl = "/api/conversations/1/messages";
+
+        private static async Task<int> SendAsync(HttpClient client, string content)
+        {
+            var response = await client.PostAsJsonAsync(MessagesUrl, new { content });
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        }
+
+        // "author: content" of every message, from the oldest.
+        private static async Task<string> GetMessagesAsync(HttpClient client, string url = MessagesUrl)
+        {
+            var messages = await client.GetFromJsonAsync<JsonElement>(url);
+            return string.Join("; ", messages.EnumerateArray().Select(m =>
+                $"{m.GetProperty("author").GetProperty("firstName").GetString()}: {m.GetProperty("content").GetString()}"));
+        }
+
+        private static async Task<int> CountUnreadAsync(HttpClient client)
+        {
+            var total = (await client.GetFromJsonAsync<JsonElement>("/api/conversations/unread")).GetProperty("count").GetInt32();
+            var conversations = await client.GetFromJsonAsync<JsonElement>("/api/conversations");
+            Assert.That(conversations.EnumerateArray().Sum(c => c.GetProperty("unreadCount").GetInt32()), Is.EqualTo(total));
+            return total;
+        }
+
+        [Test]
+        public async Task Conversation_ShouldBeSharedByTheParentAndTheTeachers()
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1, 2);
+            var parent = await LogInAsync("parent");
+            var teacher = await LogInAsync("teacher");
+
+            await SendAsync(parent, "  Jan slept badly  ");
+            await SendAsync(teacher, "Thank you");
+
+            foreach (var client in new[] { parent, teacher })
+            {
+                Assert.That(await GetMessagesAsync(client), Is.EqualTo("parent: Jan slept badly; teacher: Thank you"));
+                var conversation = (await client.GetFromJsonAsync<JsonElement>("/api/conversations"))[0];
+                Assert.That(conversation.GetProperty("firstName").GetString(), Is.EqualTo("Jan"));
+                Assert.That(conversation.GetProperty("parent").GetProperty("firstName").GetString(), Is.EqualTo("parent"));
+                Assert.That(conversation.GetProperty("teachers").EnumerateArray().Select(t => t.GetProperty("id").GetInt32()),
+                    Is.EqualTo(new[] { 2 }));
+                Assert.That(conversation.GetProperty("groups").GetArrayLength(), Is.EqualTo(2));
+                Assert.That(conversation.GetProperty("lastMessage").GetProperty("content").GetString(), Is.EqualTo("Thank you"));
+            }
+
+            Assert.That((await (await LogInAsync("otherparent")).GetFromJsonAsync<JsonElement>("/api/conversations"))
+                .GetArrayLength(), Is.Zero);
+        }
+
+        [Test]
+        public async Task Conversation_ShouldCountOnlyUnreadMessagesOfOthers()
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1);
+            var parent = await LogInAsync("parent");
+            var teacher = await LogInAsync("teacher");
+            Task<HttpResponseMessage> ReadAsync(int lastMessageId) =>
+                teacher.PutAsJsonAsync("/api/conversations/1/read", new { lastMessageId });
+
+            var first = await SendAsync(parent, "One");
+            await SendAsync(parent, "Two");
+            Assert.That(await CountUnreadAsync(parent), Is.Zero);
+            Assert.That(await CountUnreadAsync(teacher), Is.EqualTo(2));
+
+            Assert.That((await ReadAsync(first)).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await CountUnreadAsync(teacher), Is.EqualTo(1));
+
+            // A number from the future must not hide messages that come later, and an old one must not undo reading.
+            await ReadAsync(999_999);
+            await ReadAsync(first);
+            Assert.That(await CountUnreadAsync(teacher), Is.Zero);
+            await SendAsync(parent, "Three");
+            Assert.That(await CountUnreadAsync(teacher), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task Conversation_ShouldFollowTheGroupsOfTheChild()
+        {
+            var admin = await LogInAsync("admin");
+            var parent = await LogInAsync("parent");
+            var teacher = await LogInAsync("teacher");
+            await SetGroupsOfJanAsync(admin, 1);
+            await SendAsync(parent, "Hello");
+
+            // Nobody teaches group 2, so the parent keeps the history but has no one to write to.
+            await SetGroupsOfJanAsync(admin, 2);
+
+            Assert.That(await GetMessagesAsync(parent), Is.EqualTo("parent: Hello"));
+            Assert.That((await parent.PostAsJsonAsync(MessagesUrl, new { content = "Anyone?" })).StatusCode,
+                Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That((await teacher.GetAsync(MessagesUrl)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That((await teacher.PostAsJsonAsync(MessagesUrl, new { content = "Hi" })).StatusCode,
+                Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That((await teacher.PutAsJsonAsync("/api/conversations/1/read", new { lastMessageId = 1 })).StatusCode,
+                Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(await CountUnreadAsync(teacher), Is.Zero);
+        }
+
+        [Test]
+        public async Task Messages_ShouldComeInPages()
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1);
+            using (var scope = _factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<PreschoolDbContext>();
+                db.Messages.AddRange(Enumerable.Range(1, 52).Select(id =>
+                    new Message { Id = id, ChildId = 1, SenderId = 3, Content = $"{id}" }));
+                db.SaveChanges();
+            }
+
+            var teacher = await LogInAsync("teacher");
+            var newest = (await GetMessagesAsync(teacher)).Split("; ");
+            Assert.That((newest.Length, newest[0], newest[^1]), Is.EqualTo((50, "parent: 3", "parent: 52")));
+            Assert.That(await GetMessagesAsync(teacher, $"{MessagesUrl}?before=3"), Is.EqualTo("parent: 1; parent: 2"));
+        }
+
+        [TestCase("")]
+        [TestCase("   ")]
+        [TestCase(null)]
+        [TestCase("long")]
+        public async Task SendMessage_ShouldRejectInvalidContent(string? content)
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1);
+            var parent = await LogInAsync("parent");
+
+            var response = await parent.PostAsJsonAsync(MessagesUrl,
+                new { content = content == "long" ? new string('a', 2001) : content });
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
         }
 
         [Test]

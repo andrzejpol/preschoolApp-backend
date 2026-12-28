@@ -44,6 +44,7 @@ builder.Services.AddScoped<IParentService, ParentService>();
 builder.Services.AddScoped<IAbsenceService, AbsenceService>();
 builder.Services.AddScoped<IAttendanceService, AttendanceService>();
 builder.Services.AddScoped<IReviewService, ReviewService>();
+builder.Services.AddScoped<IConversationService, ConversationService>();
 
 
 builder.Services.AddControllers();
