@@ -102,6 +102,7 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/users")]
         [TestCase("PUT", "/api/users/5/role")]
         [TestCase("GET", "/api/teachers")]
+        [TestCase("GET", "/api/parents")]
         [TestCase("PUT", "/api/teachers/2/groups")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
@@ -118,6 +119,8 @@ namespace PreschoolApp.Tests
         [TestCase("teacher", "GET", "/api/users", HttpStatusCode.Forbidden)]
         [TestCase("guest", "PUT", "/api/users/5/role", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "GET", "/api/teachers", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "GET", "/api/parents", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "GET", "/api/parents", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/teachers/2/groups", HttpStatusCode.Forbidden)]
         [TestCase("guest", "GET", "/api/groups", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "DELETE", "/api/groups/1", HttpStatusCode.Forbidden)]
@@ -141,6 +144,7 @@ namespace PreschoolApp.Tests
         [TestCase("/api/groups")]
         [TestCase("/api/users")]
         [TestCase("/api/teachers")]
+        [TestCase("/api/parents")]
         public async Task Responses_ShouldNotContainPasswordData(string url)
         {
             var client = await LogInAsync("admin");
@@ -235,6 +239,21 @@ namespace PreschoolApp.Tests
             var groups = await client.GetFromJsonAsync<JsonElement>("/api/groups");
 
             Assert.That(groups.EnumerateArray().Select(g => g.GetProperty("supervisor").GetString()), Is.All.Empty);
+        }
+
+        [Test]
+        public async Task Parents_ShouldBeUsersWithTheParentRoleAndTheirChildren()
+        {
+            var client = await LogInAsync("admin");
+            await client.PutAsJsonAsync("/api/users/5/role", new { role = "Parent" });
+
+            var parents = await client.GetFromJsonAsync<JsonElement>("/api/parents");
+            var summary = parents.EnumerateArray().Select(p =>
+                p.GetProperty("firstName").GetString() + ": " + string.Join(", ",
+                    p.GetProperty("children").EnumerateArray().Select(c =>
+                        $"{c.GetProperty("firstName").GetString()} {c.GetProperty("age").GetInt32()}")));
+
+            Assert.That(summary, Is.EquivalentTo(new[] { "parent: Jan 4", "otherparent: ", "guest: " }));
         }
 
         [Test]
