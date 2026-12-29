@@ -19,11 +19,14 @@ public class ChildrenController : ControllerBase
 
     private readonly IStudentService _studentService;
     private readonly IAbsenceService _absenceService;
+    private readonly IChildCardService _childCardService;
 
-    public ChildrenController(IStudentService studentService, IAbsenceService absenceService)
+    public ChildrenController(
+        IStudentService studentService, IAbsenceService absenceService, IChildCardService childCardService)
     {
         _studentService = studentService;
         _absenceService = absenceService;
+        _childCardService = childCardService;
     }
 
     private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
@@ -33,7 +36,9 @@ public class ChildrenController : ControllerBase
     {
         var children = await _studentService.GetStudentsOfParentAsync(User.GetUserId());
         var absences = await _absenceService.GetAbsencesOfParentAsync(User.GetUserId(), Today);
-        return Ok(children.Select(child => MyChildResponse.From(child, absences[child.StudentId])));
+        var withCard = await _childCardService.GetChildrenWithCardAsync(User.GetUserId());
+        return Ok(children.Select(child =>
+            MyChildResponse.From(child, absences[child.StudentId], withCard.Contains(child.StudentId))));
     }
 
     [HttpPost]
@@ -41,7 +46,7 @@ public class ChildrenController : ControllerBase
     {
         var child = await _studentService.AddStudentAsync(
             request.ToStudent(User.GetUserId(), Student.EnrollmentStatus.Pending));
-        return StatusCode(StatusCodes.Status201Created, MyChildResponse.From(child, []));
+        return StatusCode(StatusCodes.Status201Created, MyChildResponse.From(child, [], false));
     }
 
     [HttpPut("{id}/absences")]

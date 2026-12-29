@@ -13,6 +13,7 @@ public class PreschoolDbContext: DbContext
     public DbSet<Event> Events { get; set; }
     public DbSet<Attendance> Attendances { get; set; }
     public DbSet<Absence> Absences { get; set; }
+    public DbSet<ChildCard> ChildCards { get; set; }
     public DbSet<Review> Reviews { get; set; }
     public DbSet<Message> Messages { get; set; }
     public DbSet<ConversationRead> ConversationReads { get; set; }
@@ -59,6 +60,16 @@ public class PreschoolDbContext: DbContext
             .HasOne(a => a.Student)
             .WithMany()
             .HasForeignKey(a => a.ChildId);
+
+        modelBuilder.Entity<ChildCard>()
+            .HasOne(c => c.Child)
+            .WithOne()
+            .HasForeignKey<ChildCard>(c => c.ChildId);
+
+        modelBuilder.Entity<ChildCard>()
+            .HasMany(c => c.People)
+            .WithOne()
+            .HasForeignKey(p => p.ChildId);
 
         modelBuilder.Entity<Student>()
             .Property(s => s.Status)

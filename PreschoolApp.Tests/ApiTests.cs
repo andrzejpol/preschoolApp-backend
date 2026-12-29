@@ -118,6 +118,9 @@ namespace PreschoolApp.Tests
         [TestCase("POST", "/api/announcements")]
         [TestCase("DELETE", "/api/announcements/1")]
         [TestCase("GET", "/api/dashboard?date=2026-01-15")]
+        [TestCase("GET", "/api/children/1/card")]
+        [TestCase("PUT", "/api/children/1/card")]
+        [TestCase("GET", "/api/students/1/card")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
             var response = await _factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
@@ -146,6 +149,15 @@ namespace PreschoolApp.Tests
         [TestCase("teacher", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("parent", "GET", "/api/dashboard?date=2026-01-15", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "GET", "/api/dashboard", HttpStatusCode.BadRequest)]
+        [TestCase("parent", "GET", "/api/children/1/card", HttpStatusCode.OK)]
+        [TestCase("otherparent", "GET", "/api/children/1/card", HttpStatusCode.NotFound)]
+        [TestCase("teacher", "GET", "/api/children/1/card", HttpStatusCode.Forbidden)]
+        [TestCase("admin", "PUT", "/api/children/1/card", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "GET", "/api/students/1/card", HttpStatusCode.Forbidden)]
+        [TestCase("guest", "GET", "/api/students/1/card", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "GET", "/api/students/1/card", HttpStatusCode.Forbidden)]
+        [TestCase("admin", "GET", "/api/students/1/card", HttpStatusCode.OK)]
+        [TestCase("admin", "GET", "/api/students/99/card", HttpStatusCode.NotFound)]
         [TestCase("admin", "GET", "/api/conversations", HttpStatusCode.Forbidden)]
         [TestCase("admin", "GET", "/api/conversations/1/messages", HttpStatusCode.Forbidden)]
         [TestCase("guest", "GET", "/api/conversations/unread", HttpStatusCode.Forbidden)]
@@ -420,6 +432,87 @@ namespace PreschoolApp.Tests
             await client.PutAsJsonAsync("/api/students/1/groups", groups);
             await client.PutAsJsonAsync("/api/students/1/status", new { status = "Rejected" });
             Assert.That(await GetGroupsOfJanAsync(client), Is.EqualTo(""));
+        }
+
+        private const string CardUrl = "/api/children/1/card";
+
+        private static object CardPerson(string fullName, bool isEmergencyContact = true, bool canPickUp = false) =>
+            new { fullName, relation = "Family", phone = "+48 600 100 200", isEmergencyContact, canPickUp };
+
+        // For example "nuts: Ewa, Jan"; "null: " is a card that nobody has filled in.
+        private static async Task<string> GetCardAsync(HttpClient client, string url)
+        {
+            var card = await client.GetFromJsonAsync<JsonElement>(url);
+            var people = card.GetProperty("people").EnumerateArray().Select(p => p.GetProperty("fullName").GetString());
+            return $"{card.GetProperty("allergies").GetRawText().Trim('"')}: {string.Join(", ", people)}";
+        }
+
+        [Test]
+        public async Task Card_ShouldBeWrittenByTheParentAndReadByTheStaffOfTheChild()
+        {
+            var parent = await LogInAsync("parent");
+            var admin = await LogInAsync("admin");
+            var teacher = await LogInAsync("teacher");
+            async Task<bool> HasCardAsync() =>
+                (await parent.GetFromJsonAsync<JsonElement>("/api/children"))[0].GetProperty("hasCard").GetBoolean();
+            Assert.That(await GetCardAsync(parent, CardUrl), Is.EqualTo("null: "));
+            Assert.That(await HasCardAsync(), Is.False);
+
+            var response = await parent.PutAsJsonAsync(CardUrl, new
+            {
+                allergies = " nuts ", healthNotes = "Asthma",
+                people = new[] { CardPerson("Zofia"), CardPerson("Adam", false, true) }
+            });
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await HasCardAsync(), Is.True);
+            Assert.That(await GetCardAsync(admin, "/api/students/1/card"), Is.EqualTo("nuts: Zofia, Adam"));
+
+            await SetGroupsOfJanAsync(admin, 1);
+            Assert.That(await GetCardAsync(teacher, "/api/students/1/card"), Is.EqualTo("nuts: Zofia, Adam"));
+            await SetGroupsOfJanAsync(admin, 2);
+            Assert.That((await teacher.GetAsync("/api/students/1/card")).StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+            // Saving again replaces the people instead of adding to them.
+            await parent.PutAsJsonAsync(CardUrl, new { hasNoAllergies = true, people = new[] { CardPerson("Ewa") } });
+            Assert.That(await GetCardAsync(parent, CardUrl), Is.EqualTo(": Ewa"));
+            using var scope = _factory.Services.CreateScope();
+            Assert.That(scope.ServiceProvider.GetRequiredService<PreschoolDbContext>().Set<CardPerson>().Count(), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task Card_ShouldBeOnlyForTheParentsOwnAcceptedChildren()
+        {
+            var card = new { hasNoAllergies = true, people = new[] { CardPerson("Ewa") } };
+            var id = await ApplyForChildAsync();
+            var other = await LogInAsync("otherparent");
+
+            foreach (var childId in new[] { 1, id })
+            {
+                var response = await other.PutAsJsonAsync($"/api/children/{childId}/card", card);
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            }
+            var asAdmin = await (await LogInAsync("admin")).GetAsync($"/api/students/{id}/card");
+            Assert.That(asAdmin.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        }
+
+        private const string ValidPerson =
+            "{\"fullName\":\"Ewa\",\"relation\":\"Aunt\",\"phone\":\"600100200\",\"isEmergencyContact\":true}";
+
+        [TestCase("\"people\":[" + ValidPerson + "]", Description = "Nothing about allergies")]
+        [TestCase("\"allergies\":\"nuts\",\"hasNoAllergies\":true,\"people\":[" + ValidPerson + "]", Description = "Contradiction")]
+        [TestCase("\"hasNoAllergies\":true", Description = "No people")]
+        [TestCase("\"hasNoAllergies\":true,\"people\":[]", Description = "Empty people")]
+        [TestCase("\"hasNoAllergies\":true,\"people\":[" + ValidPerson + ",null]", Description = "Null person")]
+        [TestCase("\"hasNoAllergies\":true,\"people\":[{\"fullName\":\"Ewa\",\"relation\":\"Aunt\",\"phone\":\"600100200\",\"canPickUp\":true}]", Description = "No emergency contact")]
+        [TestCase("\"hasNoAllergies\":true,\"people\":[" + ValidPerson + ",{\"fullName\":\"Jan\",\"relation\":\"Uncle\",\"phone\":\"600100200\"}]", Description = "Person without a purpose")]
+        [TestCase("\"hasNoAllergies\":true,\"people\":[{\"fullName\":\"Ewa\",\"relation\":\"Aunt\",\"phone\":\"call me\",\"isEmergencyContact\":true}]", Description = "Wrong phone")]
+        public async Task Card_ShouldRejectIncompleteData(string json)
+        {
+            var parent = await LogInAsync("parent");
+            var content = new StringContent($"{{{json}}}", System.Text.Encoding.UTF8, "application/json");
+
+            Assert.That((await parent.PutAsync(CardUrl, content)).StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(await GetCardAsync(parent, CardUrl), Is.EqualTo("null: "));
         }
 
         private const string AttendanceUrl = "/api/attendance/2026-01-15";

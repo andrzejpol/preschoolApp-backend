@@ -114,6 +114,71 @@ namespace PreschoolApp.Migrations
                     b.ToTable("Attendances");
                 });
 
+            modelBuilder.Entity("PreschoolApp.Models.CardPerson", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("CanPickUp")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("ChildId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("IsEmergencyContact")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Relation")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChildId");
+
+                    b.ToTable("CardPerson");
+                });
+
+            modelBuilder.Entity("PreschoolApp.Models.ChildCard", b =>
+                {
+                    b.Property<int>("ChildId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Allergies")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("HealthNotes")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ChildId");
+
+                    b.ToTable("ChildCards");
+                });
+
             modelBuilder.Entity("PreschoolApp.Models.ConversationRead", b =>
                 {
                     b.Property<int>("UserId")
@@ -482,6 +547,26 @@ namespace PreschoolApp.Migrations
                     b.Navigation("Student");
                 });
 
+            modelBuilder.Entity("PreschoolApp.Models.CardPerson", b =>
+                {
+                    b.HasOne("PreschoolApp.Models.ChildCard", null)
+                        .WithMany("People")
+                        .HasForeignKey("ChildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PreschoolApp.Models.ChildCard", b =>
+                {
+                    b.HasOne("PreschoolApp.Models.Student", "Child")
+                        .WithOne()
+                        .HasForeignKey("PreschoolApp.Models.ChildCard", "ChildId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Child");
+                });
+
             modelBuilder.Entity("PreschoolApp.Models.ConversationRead", b =>
                 {
                     b.HasOne("PreschoolApp.Models.Student", "Child")
@@ -624,6 +709,11 @@ namespace PreschoolApp.Migrations
                     b.Navigation("Subject");
 
                     b.Navigation("Teacher");
+                });
+
+            modelBuilder.Entity("PreschoolApp.Models.ChildCard", b =>
+                {
+                    b.Navigation("People");
                 });
 
             modelBuilder.Entity("PreschoolApp.Models.Group", b =>
