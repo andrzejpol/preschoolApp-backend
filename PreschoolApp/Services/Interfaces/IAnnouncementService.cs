@@ -18,6 +18,9 @@ public interface IAnnouncementService
     // Null when the person may not write to that group.
     Task<AnnouncementResponse?> AddAsync(int authorId, int? teacherId, AnnouncementRequest request);
 
+    // Teachers can delete only their own announcements. False when there is nothing the person may delete.
+    Task<bool> DeleteAsync(int userId, int? teacherId, int announcementId);
+
     // False when the announcement is not for this parent.
     Task<bool> MarkAsReadAsync(int parentId, int announcementId);
 }

@@ -45,6 +45,11 @@ public class AnnouncementsController : ControllerBase
             : StatusCode(StatusCodes.Status201Created, announcement);
     }
 
+    [HttpDelete("{id:int}")]
+    [Authorize(Roles = Roles.Staff)]
+    public async Task<IActionResult> Delete(int id) =>
+        await _announcementService.DeleteAsync(User.GetUserId(), TeacherId, id) ? NoContent() : NotFound();
+
     [HttpPut("{id:int}/read")]
     [Authorize(Roles = Roles.Parent)]
     public async Task<IActionResult> MarkAsRead(int id) =>

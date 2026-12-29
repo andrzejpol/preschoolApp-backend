@@ -104,13 +104,33 @@ public class AnnouncementService : IAnnouncementService
         _context.Announcements.Add(announcement);
         await _context.SaveChangesAsync();
 
-        var parentIds = await Recipients
-            .Where(r => r.AnnouncementId == announcement.Id)
-            .Select(r => r.ParentId)
-            .ToListAsync();
+        var parentIds = await GetParentIdsAsync(announcement.Id);
         await NotifyAsync(parentIds.Append(authorId));
 
         return (await ToStaffResponsesAsync(_context.Announcements.Where(a => a.Id == announcement.Id))).Single();
+    }
+
+    public async Task<bool> DeleteAsync(int userId, int? teacherId, int announcementId)
+    {
+        var announcement = await _context.Announcements.SingleOrDefaultAsync(a =>
+            a.Id == announcementId && (teacherId == null || a.AuthorId == teacherId));
+        if (announcement == null) return false;
+
+        // Afterwards there would be no way to tell who has it on the screen.
+        var parentIds = await GetParentIdsAsync(announcementId);
+        _context.Announcements.Remove(announcement);
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Someone else has just deleted it.
+            return false;
+        }
+
+        await NotifyAsync(parentIds.Append(announcement.AuthorId).Append(userId));
+        return true;
     }
 
     public async Task<bool> MarkAsReadAsync(int parentId, int announcementId)
@@ -129,8 +149,10 @@ public class AnnouncementService : IAnnouncementService
         }
         catch (DbUpdateException)
         {
-            // The same parent opened it twice at once and the other request added the row.
+            // The same parent opened it twice at once and the other request added the row,
+            // or the announcement has just been deleted.
             _context.ChangeTracker.Clear();
+            if (!await _context.Announcements.AnyAsync(a => a.Id == announcementId)) return false;
             if (!await IsReadAsync(parentId, announcementId)) throw;
         }
 
@@ -141,6 +163,9 @@ public class AnnouncementService : IAnnouncementService
 
     private Task<bool> IsReadAsync(int parentId, int announcementId) =>
         _context.AnnouncementReads.AnyAsync(r => r.AnnouncementId == announcementId && r.UserId == parentId);
+
+    private Task<List<int>> GetParentIdsAsync(int announcementId) =>
+        Recipients.Where(r => r.AnnouncementId == announcementId).Select(r => r.ParentId).ToListAsync();
 
     private Task NotifyAsync(IEnumerable<int> userIds) =>
         _hub.Clients.Users(userIds.Distinct().Select(id => id.ToString())).AnnouncementsChanged();

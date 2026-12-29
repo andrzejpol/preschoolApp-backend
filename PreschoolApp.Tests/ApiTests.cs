@@ -116,6 +116,7 @@ namespace PreschoolApp.Tests
         [TestCase("POST", "/api/conversations/1/messages")]
         [TestCase("GET", "/api/announcements")]
         [TestCase("POST", "/api/announcements")]
+        [TestCase("DELETE", "/api/announcements/1")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
             var response = await _factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
@@ -153,6 +154,8 @@ namespace PreschoolApp.Tests
         [TestCase("teacher", "GET", "/api/announcements/unread", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/announcements/1/read", HttpStatusCode.Forbidden)]
         [TestCase("parent", "PUT", "/api/announcements/1/read", HttpStatusCode.NotFound)]
+        [TestCase("parent", "DELETE", "/api/announcements/1", HttpStatusCode.Forbidden)]
+        [TestCase("admin", "DELETE", "/api/announcements/1", HttpStatusCode.NotFound)]
         [TestCase("parent", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
         [TestCase("parent", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
@@ -805,6 +808,38 @@ namespace PreschoolApp.Tests
                 new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
 
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
+
+        [Test]
+        public async Task DeleteAnnouncement_ShouldBeForTheAuthorAndAdmins()
+        {
+            var admin = await LogInAsync("admin");
+            await SetGroupsOfJanAsync(admin, 1);
+            var teacher = await LogInAsync("teacher");
+            var parent = await LogInAsync("parent");
+            var closed = await AnnounceAsync(admin, null, "Closed");
+            var trip = await AnnounceAsync(teacher, 1, "Trip");
+            var photos = await AnnounceAsync(teacher, 1, "Photos");
+            var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token;
+            var (parentConnection, parentChanges) = await ListenAsync(parent);
+            var (teacherConnection, teacherChanges) = await ListenAsync(teacher);
+            await using var _ = parentConnection;
+            await using var __ = teacherConnection;
+
+            async Task<HttpStatusCode> Delete(HttpClient client, int id) =>
+                (await client.DeleteAsync($"/api/announcements/{id}")).StatusCode;
+
+            Assert.That(await Delete(teacher, closed), Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(await Delete(teacher, trip), Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await parentChanges.ReadAsync(timeout), Is.Zero);
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.Zero);
+            Assert.That(await Delete(teacher, trip), Is.EqualTo(HttpStatusCode.NotFound));
+
+            // The author learns that an admin has deleted the announcement.
+            Assert.That(await Delete(admin, photos), Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.Zero);
+            Assert.That(await GetAnnouncementsAsync(parent), Is.EqualTo("Closed for all: False"));
+            Assert.That(await CountUnreadAnnouncementsAsync(parent), Is.EqualTo(1));
         }
 
         [TestCase("teacher", "Motylki")]
