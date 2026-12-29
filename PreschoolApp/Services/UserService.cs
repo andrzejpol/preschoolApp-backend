@@ -80,10 +80,18 @@ public class UserService : IUserService
             .FirstOrDefaultAsync(x => x.Email == email);
     }
     
-    public async Task<bool> UpdateRoleAsync(int id, User.UserRole role)
+    public async Task<UpdateRoleResult> UpdateRoleAsync(int id, User.UserRole role)
     {
         User? user = await GetUserAsync(id);
-        if (user is null) return false;
+        if (user is null) return UpdateRoleResult.UserNotFound;
+
+        // Rejected applications do not count: there is nothing left to look after.
+        if (user.Role == User.UserRole.Parent && role != User.UserRole.Parent
+            && await _applicationDbContext.Students.AnyAsync(s =>
+                s.ParentId == id && s.Status != Student.EnrollmentStatus.Rejected))
+        {
+            return UpdateRoleResult.HasChildren;
+        }
 
         user.Role = role;
         if (role != User.UserRole.Teacher)
@@ -94,7 +102,7 @@ public class UserService : IUserService
         }
 
         await _applicationDbContext.SaveChangesAsync();
-        return true;
+        return UpdateRoleResult.Saved;
     }
     
     public async Task DeleteUserAsync(int id){}

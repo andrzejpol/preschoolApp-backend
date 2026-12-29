@@ -245,6 +245,26 @@ namespace PreschoolApp.Tests
             Assert.That(response.StatusCode, Is.EqualTo(expected));
         }
 
+        [TestCase("Teacher")]
+        [TestCase("Admin")]
+        [TestCase("Guest")]
+        public async Task UpdateRole_ShouldKeepTheRoleOfAParentWithChildren(string role)
+        {
+            var id = await ApplyForChildAsync();
+            var admin = await LogInAsync("admin");
+            async Task<HttpStatusCode> ChangeRoleAsync(int userId, string newRole) =>
+                (await admin.PutAsJsonAsync($"/api/users/{userId}/role", new { role = newRole })).StatusCode;
+
+            // One has an accepted child, the other a child waiting for a decision.
+            Assert.That(await ChangeRoleAsync(3, role), Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(await ChangeRoleAsync(4, role), Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(await ChangeRoleAsync(3, "Parent"), Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That((await (await LogInAsync("parent")).GetAsync("/api/children")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+            await admin.PutAsJsonAsync($"/api/students/{id}/status", new { status = "Rejected" });
+            Assert.That(await ChangeRoleAsync(4, role), Is.EqualTo(HttpStatusCode.NoContent));
+        }
+
         private static async Task<string[]> GetTeachersAsync(HttpClient client)
         {
             var teachers = await client.GetFromJsonAsync<JsonElement>("/api/teachers");

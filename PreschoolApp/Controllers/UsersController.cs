@@ -44,8 +44,11 @@ public class UsersController : ControllerBase
             return BadRequest(new { message = "You cannot change your own role." });
         }
 
-        var success = await _userService.UpdateRoleAsync(id, request.Role!.Value);
-        if (!success) return NotFound();
-        return NoContent();
+        return await _userService.UpdateRoleAsync(id, request.Role!.Value) switch
+        {
+            UpdateRoleResult.UserNotFound => NotFound(),
+            UpdateRoleResult.HasChildren => Conflict(new { message = "A parent with children cannot get another role." }),
+            _ => NoContent()
+        };
     }
 }
