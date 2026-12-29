@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -111,6 +114,8 @@ namespace PreschoolApp.Tests
         [TestCase("PUT", "/api/teachers/2/groups")]
         [TestCase("GET", "/api/conversations")]
         [TestCase("POST", "/api/conversations/1/messages")]
+        [TestCase("GET", "/api/announcements")]
+        [TestCase("POST", "/api/announcements")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
             var response = await _factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
@@ -142,6 +147,12 @@ namespace PreschoolApp.Tests
         [TestCase("guest", "GET", "/api/conversations/unread", HttpStatusCode.Forbidden)]
         [TestCase("parent", "GET", "/api/conversations/1/messages", HttpStatusCode.OK)]
         [TestCase("otherparent", "GET", "/api/conversations/1/messages", HttpStatusCode.NotFound)]
+        [TestCase("guest", "GET", "/api/announcements", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "POST", "/api/announcements", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "GET", "/api/announcements/groups", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "GET", "/api/announcements/unread", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "PUT", "/api/announcements/1/read", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "PUT", "/api/announcements/1/read", HttpStatusCode.NotFound)]
         [TestCase("parent", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
         [TestCase("teacher", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
         [TestCase("parent", "PUT", "/api/students/1/groups", HttpStatusCode.Forbidden)]
@@ -653,6 +664,181 @@ namespace PreschoolApp.Tests
             Assert.That((await teacher.PutAsJsonAsync("/api/conversations/1/read", new { lastMessageId = 1 })).StatusCode,
                 Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(await CountUnreadAsync(teacher), Is.Zero);
+        }
+
+        private const string HubUrl = "/api/hubs/messages";
+
+        // Collects the ids of children whose conversations have changed, and 0 for announcements.
+        private async Task<(HubConnection Connection, ChannelReader<int> Changes)> ListenAsync(HttpClient client)
+        {
+            var changes = Channel.CreateUnbounded<int>();
+            var connection = new HubConnectionBuilder()
+                .WithUrl(new Uri(_factory.Server.BaseAddress, HubUrl), options =>
+                {
+                    options.Transports = HttpTransportType.LongPolling;
+                    options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
+                    // In the address, as browsers do it.
+                    options.Url = new Uri($"{options.Url}?access_token={client.DefaultRequestHeaders.Authorization!.Parameter}");
+                })
+                .Build();
+            connection.On<int>("ConversationChanged", childId => changes.Writer.TryWrite(childId));
+            connection.On("AnnouncementsChanged", () => changes.Writer.TryWrite(0));
+            await connection.StartAsync();
+            return (connection, changes.Reader);
+        }
+
+        [Test]
+        public async Task Conversation_ShouldNotifyOnlyThePeopleWhoTakePartInIt()
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1);
+            var parent = await LogInAsync("parent");
+            var teacher = await LogInAsync("teacher");
+            var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token;
+            var (parentConnection, parentChanges) = await ListenAsync(parent);
+            var (teacherConnection, teacherChanges) = await ListenAsync(teacher);
+            var (otherConnection, otherChanges) = await ListenAsync(await LogInAsync("otherparent"));
+            await using var _ = parentConnection;
+            await using var __ = teacherConnection;
+            await using var ___ = otherConnection;
+
+            var id = await SendAsync(parent, "Hello");
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.EqualTo(1));
+            Assert.That(await parentChanges.ReadAsync(timeout), Is.EqualTo(1));
+
+            // Reading concerns only the reader.
+            await teacher.PutAsJsonAsync("/api/conversations/1/read", new { lastMessageId = id });
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.EqualTo(1));
+            await Task.Delay(200, timeout);
+            Assert.That(parentChanges.TryRead(out var _), Is.False);
+            Assert.That(otherChanges.TryRead(out var _), Is.False);
+        }
+
+        [TestCase("parent", HttpStatusCode.OK)]
+        [TestCase("admin", HttpStatusCode.OK)]
+        [TestCase("guest", HttpStatusCode.Forbidden)]
+        [TestCase(null, HttpStatusCode.Unauthorized)]
+        public async Task Hub_ShouldRespectRoles(string? user, HttpStatusCode expected)
+        {
+            var token = user == null ? "" : (await LogInAsync(user)).DefaultRequestHeaders.Authorization!.Parameter;
+
+            var response = await _factory.CreateClient()
+                .PostAsync($"{HubUrl}/negotiate?negotiateVersion=1&access_token={token}", null);
+
+            Assert.That(response.StatusCode, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task TokenInTheAddress_ShouldWorkOnlyForTheHub()
+        {
+            var token = (await LogInAsync("parent")).DefaultRequestHeaders.Authorization!.Parameter;
+
+            var response = await _factory.CreateClient().GetAsync($"/api/conversations?access_token={token}");
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        }
+
+        private static async Task<int> AnnounceAsync(HttpClient client, int? groupId, string title)
+        {
+            var response = await client.PostAsJsonAsync("/api/announcements", new { groupId, title, content = "Details" });
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        }
+
+        // "title for group: read/parents" for the staff and "title for group: isRead" for parents, from the newest.
+        private static async Task<string> GetAnnouncementsAsync(HttpClient client)
+        {
+            var announcements = await client.GetFromJsonAsync<JsonElement>("/api/announcements");
+            return string.Join("; ", announcements.EnumerateArray().Select(a =>
+                $"{a.GetProperty("title")} for {(a.GetProperty("group").ValueKind == JsonValueKind.Null ? "all" : a.GetProperty("group"))}: "
+                + (a.GetProperty("isRead").ValueKind == JsonValueKind.Null
+                    ? $"{a.GetProperty("readCount")}/{a.GetProperty("parentCount")}"
+                    : a.GetProperty("isRead"))));
+        }
+
+        private static async Task<int> CountUnreadAnnouncementsAsync(HttpClient client) =>
+            (await client.GetFromJsonAsync<JsonElement>("/api/announcements/unread")).GetProperty("count").GetInt32();
+
+        [Test]
+        public async Task Announcements_ShouldReachOnlyTheirGroupAndCountReaders()
+        {
+            var admin = await LogInAsync("admin");
+            await SetGroupsOfJanAsync(admin, 1);
+            var teacher = await LogInAsync("teacher");
+            var parent = await LogInAsync("parent");
+            // A parent without an accepted child gets nothing.
+            var other = await LogInAsync("otherparent");
+
+            var trip = await AnnounceAsync(teacher, 1, "  Trip  ");
+            var secret = await AnnounceAsync(admin, 2, "Ladybirds");
+            await AnnounceAsync(admin, null, "Closed");
+
+            Assert.That(await GetAnnouncementsAsync(parent), Is.EqualTo("Closed for all: False; Trip for Motylki: False"));
+            Assert.That(await GetAnnouncementsAsync(other), Is.Empty);
+            Assert.That(await CountUnreadAnnouncementsAsync(parent), Is.EqualTo(2));
+
+            foreach (var _ in new[] { 1, 2 })
+            {
+                var read = await parent.PutAsync($"/api/announcements/{trip}/read", null);
+                Assert.That(read.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            }
+
+            Assert.That((await parent.PutAsync($"/api/announcements/{secret}/read", null)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That((await other.PutAsync($"/api/announcements/{trip}/read", null)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(await CountUnreadAnnouncementsAsync(parent), Is.EqualTo(1));
+            Assert.That(await GetAnnouncementsAsync(teacher), Is.EqualTo("Closed for all: 0/1; Trip for Motylki: 1/1"));
+            Assert.That(await GetAnnouncementsAsync(admin),
+                Is.EqualTo("Closed for all: 0/1; Ladybirds for Biedronki: 0/0; Trip for Motylki: 1/1"));
+
+            // Someone who left the group is neither a recipient nor a reader.
+            await SetGroupsOfJanAsync(admin);
+            Assert.That(await GetAnnouncementsAsync(teacher), Is.EqualTo("Closed for all: 0/1; Trip for Motylki: 0/0"));
+        }
+
+        [TestCase("teacher", "{\"groupId\":2,\"title\":\"T\",\"content\":\"C\"}")]
+        [TestCase("teacher", "{\"title\":\"T\",\"content\":\"C\"}")]
+        [TestCase("admin", "{\"groupId\":99,\"title\":\"T\",\"content\":\"C\"}")]
+        [TestCase("admin", "{\"title\":\" \",\"content\":\"C\"}")]
+        [TestCase("admin", "{\"title\":\"T\"}")]
+        public async Task AddAnnouncement_ShouldRejectInvalidRequests(string user, string json)
+        {
+            var response = await (await LogInAsync(user)).PostAsync("/api/announcements",
+                new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
+
+        [TestCase("teacher", "Motylki")]
+        [TestCase("admin", "Biedronki, Motylki")]
+        public async Task AnnouncementGroups_ShouldBeThoseThePersonCanWriteTo(string user, string expected)
+        {
+            var groups = await (await LogInAsync(user)).GetFromJsonAsync<JsonElement>("/api/announcements/groups");
+
+            Assert.That(string.Join(", ", groups.EnumerateArray().Select(g => g.GetProperty("name"))), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task Announcement_ShouldNotifyItsParentsAndThenTheAuthor()
+        {
+            await SetGroupsOfJanAsync(await LogInAsync("admin"), 1);
+            var parent = await LogInAsync("parent");
+            var teacher = await LogInAsync("teacher");
+            var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token;
+            var (parentConnection, parentChanges) = await ListenAsync(parent);
+            var (teacherConnection, teacherChanges) = await ListenAsync(teacher);
+            var (otherConnection, otherChanges) = await ListenAsync(await LogInAsync("otherparent"));
+            await using var _ = parentConnection;
+            await using var __ = teacherConnection;
+            await using var ___ = otherConnection;
+
+            var id = await AnnounceAsync(teacher, 1, "Trip");
+            Assert.That(await parentChanges.ReadAsync(timeout), Is.Zero);
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.Zero);
+
+            await parent.PutAsync($"/api/announcements/{id}/read", null);
+            Assert.That(await parentChanges.ReadAsync(timeout), Is.Zero);
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.Zero);
+            await Task.Delay(200, timeout);
+            Assert.That(otherChanges.TryRead(out var _), Is.False);
         }
 
         [Test]

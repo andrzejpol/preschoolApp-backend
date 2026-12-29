@@ -1,0 +1,23 @@
+using PreschoolApp.DTO;
+using PreschoolApp.Requests;
+
+namespace PreschoolApp.Services.Interfaces;
+
+// Without a teacherId the methods work for an admin, who has access to every group.
+public interface IAnnouncementService
+{
+    Task<List<AnnouncementResponse>> GetForStaffAsync(int? teacherId);
+
+    Task<List<AnnouncementResponse>> GetForParentAsync(int parentId);
+
+    Task<int> CountUnreadAsync(int parentId);
+
+    // The groups the person may write to.
+    Task<List<AnnouncementGroupResponse>> GetGroupsAsync(int? teacherId);
+
+    // Null when the person may not write to that group.
+    Task<AnnouncementResponse?> AddAsync(int authorId, int? teacherId, AnnouncementRequest request);
+
+    // False when the announcement is not for this parent.
+    Task<bool> MarkAsReadAsync(int parentId, int announcementId);
+}

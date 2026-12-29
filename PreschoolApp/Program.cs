@@ -2,9 +2,12 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.OpenApi;
 using PreschoolApp.Configuration;
 using PreschoolApp.Data;
+using PreschoolApp.Hubs;
 using PreschoolApp.Services;
 using PreschoolApp.Services.Interfaces;
 using PreschoolApp.Tools;
@@ -45,9 +48,12 @@ builder.Services.AddScoped<IAbsenceService, AbsenceService>();
 builder.Services.AddScoped<IAttendanceService, AttendanceService>();
 builder.Services.AddScoped<IReviewService, ReviewService>();
 builder.Services.AddScoped<IConversationService, ConversationService>();
+builder.Services.AddScoped<IAnnouncementService, AnnouncementService>();
 
 
 builder.Services.AddControllers();
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IUserIdProvider, UserIdProvider>();
 
 builder.Services.AddAuthentication(option =>
 {
@@ -66,6 +72,19 @@ builder.Services.AddAuthentication(option =>
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(authenticationConfiguration.JwtKey)),
         // The name of the claim that [Authorize(Roles = ...)] reads.
         RoleClaimType = "Role"
+    };
+    cfg.Events = new JwtBearerEvents
+    {
+        // A browser cannot add headers to a WebSocket, so there the token comes in the address.
+        OnMessageReceived = context =>
+        {
+            if (context.HttpContext.Request.Path.StartsWithSegments(MessagesHub.Path))
+            {
+                context.Token = context.Request.Query["access_token"].FirstOrDefault();
+            }
+
+            return Task.CompletedTask;
+        }
     };
 });
 
@@ -120,6 +139,7 @@ app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHub<MessagesHub>(MessagesHub.Path, options => options.CloseOnAuthenticationExpiration = true);
 
 app.Run();
 

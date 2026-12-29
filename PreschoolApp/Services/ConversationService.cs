@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using PreschoolApp.Data;
 using PreschoolApp.DTO;
+using PreschoolApp.Hubs;
 using PreschoolApp.Models;
 using PreschoolApp.Services.Interfaces;
 
@@ -12,10 +14,12 @@ public class ConversationService : IConversationService
     private const int PageSize = 50;
 
     private readonly PreschoolDbContext _context;
+    private readonly IHubContext<MessagesHub, IMessagesClient> _hub;
 
-    public ConversationService(PreschoolDbContext context)
+    public ConversationService(PreschoolDbContext context, IHubContext<MessagesHub, IMessagesClient> hub)
     {
         _context = context;
+        _hub = hub;
     }
 
     // The only place that decides who takes part in a conversation.
@@ -106,6 +110,14 @@ public class ConversationService : IConversationService
         await _context.SaveChangesAsync();
         await _context.Entry(message).Reference(m => m.Sender).LoadAsync();
 
+        // The same people as in ChildrenOf, including the sender, who may have the page open elsewhere.
+        var teacherIds = await _context.Students
+            .Where(s => s.StudentId == childId)
+            .SelectMany(s => s.StudentGroups!).SelectMany(sg => sg.Group.TeacherGroups).Select(tg => tg.TeacherId)
+            .ToListAsync();
+        var parentId = await _context.Students.Where(s => s.StudentId == childId).Select(s => s.ParentId).SingleAsync();
+        await NotifyAsync(childId, teacherIds.Append(parentId));
+
         return MessageResponse.From(message);
     }
 
@@ -130,8 +142,13 @@ public class ConversationService : IConversationService
             await SaveReadAsync(userId, childId, lastReadId.Value);
         }
 
+        // Updates the counter in the reader's other tabs and devices.
+        await NotifyAsync(childId, [userId]);
         return true;
     }
+
+    private Task NotifyAsync(int childId, IEnumerable<int> userIds) =>
+        _hub.Clients.Users(userIds.Distinct().Select(id => id.ToString())).ConversationChanged(childId);
 
     private async Task SaveReadAsync(int userId, int childId, int lastReadId)
     {

@@ -16,6 +16,8 @@ public class PreschoolDbContext: DbContext
     public DbSet<Review> Reviews { get; set; }
     public DbSet<Message> Messages { get; set; }
     public DbSet<ConversationRead> ConversationReads { get; set; }
+    public DbSet<Announcement> Announcements { get; set; }
+    public DbSet<AnnouncementRead> AnnouncementReads { get; set; }
     
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -133,5 +135,31 @@ public class PreschoolDbContext: DbContext
             .HasOne(r => r.Child)
             .WithMany()
             .HasForeignKey(r => r.ChildId);
+
+        modelBuilder.Entity<Announcement>()
+            .HasOne(a => a.Author)
+            .WithMany()
+            .HasForeignKey(a => a.AuthorId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Never SetNull: without a group the announcement would become visible to the whole preschool.
+        modelBuilder.Entity<Announcement>()
+            .HasOne(a => a.Group)
+            .WithMany()
+            .HasForeignKey(a => a.GroupId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<AnnouncementRead>()
+            .HasKey(r => new { r.AnnouncementId, r.UserId });
+
+        modelBuilder.Entity<AnnouncementRead>()
+            .HasOne(r => r.Announcement)
+            .WithMany()
+            .HasForeignKey(r => r.AnnouncementId);
+
+        modelBuilder.Entity<AnnouncementRead>()
+            .HasOne(r => r.User)
+            .WithMany()
+            .HasForeignKey(r => r.UserId);
     }
 }
