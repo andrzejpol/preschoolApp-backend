@@ -117,6 +117,7 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/announcements")]
         [TestCase("POST", "/api/announcements")]
         [TestCase("DELETE", "/api/announcements/1")]
+        [TestCase("GET", "/api/dashboard?date=2026-01-15")]
         public async Task Endpoints_ShouldRequireToken(string method, string url)
         {
             var response = await _factory.CreateClient().SendAsync(new HttpRequestMessage(new HttpMethod(method), url));
@@ -143,6 +144,8 @@ namespace PreschoolApp.Tests
         [TestCase("parent", "DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-12-31", HttpStatusCode.NoContent)]
         [TestCase("otherparent", "DELETE", "/api/children/1/absences?from=2999-01-01&to=2999-01-01", HttpStatusCode.NotFound)]
         [TestCase("teacher", "PUT", "/api/students/1/status", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "GET", "/api/dashboard?date=2026-01-15", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "GET", "/api/dashboard", HttpStatusCode.BadRequest)]
         [TestCase("admin", "GET", "/api/conversations", HttpStatusCode.Forbidden)]
         [TestCase("admin", "GET", "/api/conversations/1/messages", HttpStatusCode.Forbidden)]
         [TestCase("guest", "GET", "/api/conversations/unread", HttpStatusCode.Forbidden)]
@@ -475,6 +478,47 @@ namespace PreschoolApp.Tests
 
             var asAdmin = await admin.PutAsJsonAsync(AttendanceUrl, entries);
             Assert.That(asAdmin.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        }
+
+        // The numbers, then "present/absent" for every day of the week.
+        private static async Task<string> GetDashboardAsync(HttpClient client, string date = "2026-01-15")
+        {
+            var data = await client.GetFromJsonAsync<JsonElement>($"/api/dashboard?date={date}");
+            var numbers = new[] { "children", "childrenInGroups", "parents", "groups", "teachers", "withoutGroup", "applications" }
+                .Select(name => data.GetProperty(name).ToString());
+            var days = data.GetProperty("week").EnumerateArray().Select(d => $"{d.GetProperty("present")}/{d.GetProperty("absent")}");
+            return $"{string.Join(",", numbers)} {string.Join(" ", days)}";
+        }
+
+        [Test]
+        public async Task Dashboard_ShouldShowATeacherOnlyTheirGroups()
+        {
+            var admin = await LogInAsync("admin");
+            var teacher = await LogInAsync("teacher");
+            await ApplyForChildAsync();
+            Assert.That(await GetDashboardAsync(admin), Is.EqualTo("1,0,2,2,1,1,1 0/0 0/0 0/0 0/0 0/0"));
+
+            // Two groups of the same child must not count them twice.
+            await SetGroupsOfJanAsync(admin, 1, 2);
+            await admin.PutAsJsonAsync(AttendanceUrl, new[] { new { childId = 1, isPresent = true } });
+            await admin.PutAsJsonAsync("/api/attendance/2026-01-12", new[] { new { childId = 1, isPresent = false } });
+            await admin.PutAsJsonAsync("/api/attendance/2026-01-19", new[] { new { childId = 1, isPresent = true } });
+            Assert.That(await GetDashboardAsync(admin), Is.EqualTo("1,1,2,2,1,0,1 0/1 0/0 0/0 1/0 0/0"));
+            Assert.That(await GetDashboardAsync(teacher), Is.EqualTo("1,1,1,1,,, 0/1 0/0 0/0 1/0 0/0"));
+
+            await SetGroupsOfJanAsync(admin, 2);
+            Assert.That(await GetDashboardAsync(teacher), Is.EqualTo("0,0,0,1,,, 0/0 0/0 0/0 0/0 0/0"));
+        }
+
+        [TestCase("2026-01-12", "2026-01-12")]
+        [TestCase("2026-01-18", "2026-01-12")]
+        [TestCase("2026-01-19", "2026-01-19")]
+        public async Task Dashboard_ShouldStartTheWeekOnMonday(string date, string monday)
+        {
+            var data = await (await LogInAsync("admin")).GetFromJsonAsync<JsonElement>($"/api/dashboard?date={date}");
+
+            Assert.That(data.GetProperty("week")[0].GetProperty("date").GetString(), Is.EqualTo(monday));
+            Assert.That(data.GetProperty("week").GetArrayLength(), Is.EqualTo(5));
         }
 
         [TestCase("/api/attendance/2999-01-01", "[{\"childId\":1,\"isPresent\":true}]", Description = "Future")]
