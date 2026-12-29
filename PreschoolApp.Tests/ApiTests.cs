@@ -103,6 +103,8 @@ namespace PreschoolApp.Tests
         [TestCase("GET", "/api/attendance/2026-01-15")]
         [TestCase("PUT", "/api/attendance/2026-01-15")]
         [TestCase("GET", "/api/reviews/1")]
+        [TestCase("PUT", "/api/reviews/1")]
+        [TestCase("DELETE", "/api/reviews/1")]
         [TestCase("GET", "/api/users")]
         [TestCase("PUT", "/api/users/5/role")]
         [TestCase("GET", "/api/teachers")]
@@ -185,6 +187,11 @@ namespace PreschoolApp.Tests
         [TestCase("parent", "GET", "/api/reviews/student/1", HttpStatusCode.OK)]
         [TestCase("otherparent", "GET", "/api/reviews/student/1", HttpStatusCode.NotFound)]
         [TestCase("otherparent", "GET", "/api/reviews/1", HttpStatusCode.NotFound)]
+        [TestCase("parent", "PUT", "/api/reviews/1", HttpStatusCode.Forbidden)]
+        [TestCase("parent", "DELETE", "/api/reviews/1", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "DELETE", "/api/reviews/1", HttpStatusCode.NoContent)]
+        [TestCase("admin", "DELETE", "/api/reviews/1", HttpStatusCode.NoContent)]
+        [TestCase("admin", "DELETE", "/api/reviews/99", HttpStatusCode.NotFound)]
         public async Task Endpoints_ShouldRespectRoles(string user, string method, string url, HttpStatusCode expected)
         {
             var client = await LogInAsync(user);
@@ -1081,6 +1088,33 @@ namespace PreschoolApp.Tests
                 new { firstName = "Ola", lastName = "Test", dateOfBirth = "2021-05-05", parentId = 999 });
 
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+        }
+
+        [Test]
+        public async Task Review_ShouldBeChangedOnlyByItsAuthor()
+        {
+            var admin = await LogInAsync("admin");
+            await admin.PutAsJsonAsync("/api/users/5/role", new { role = "Teacher" });
+            var otherTeacher = await LogInAsync("guest");
+            var teacher = await LogInAsync("teacher");
+            var changed = new { content = "Sings well" };
+            async Task<string?> GetContentAsync() =>
+                (await teacher.GetFromJsonAsync<JsonElement>("/api/reviews/1")).GetProperty("content").GetString();
+
+            foreach (var client in new[] { otherTeacher, admin })
+            {
+                Assert.That((await client.PutAsJsonAsync("/api/reviews/1", changed)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            }
+            Assert.That((await otherTeacher.DeleteAsync("/api/reviews/1")).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            foreach (var content in new[] { " ", new string('x', 501) })
+            {
+                var invalid = await teacher.PutAsJsonAsync("/api/reviews/1", new { content });
+                Assert.That(invalid.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            }
+            Assert.That(await GetContentAsync(), Is.EqualTo("Great progress"));
+
+            Assert.That((await teacher.PutAsJsonAsync("/api/reviews/1", changed)).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await GetContentAsync(), Is.EqualTo("Sings well"));
         }
 
         [Test]

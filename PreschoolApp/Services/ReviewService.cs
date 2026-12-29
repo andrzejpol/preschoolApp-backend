@@ -40,4 +40,37 @@ public class ReviewService : IReviewService
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync();
     }
+
+    public async Task<bool> UpdateReviewAsync(int authorId, int id, string content)
+    {
+        var review = await _context.Reviews.FirstOrDefaultAsync(r => r.Id == id && r.UserId == authorId);
+        if (review == null) return false;
+
+        review.Content = content;
+        return await SaveAsync();
+    }
+
+    public async Task<bool> DeleteReviewAsync(int? authorId, int id)
+    {
+        var review = await _context.Reviews.FirstOrDefaultAsync(r =>
+            r.Id == id && (authorId == null || r.UserId == authorId));
+        if (review == null) return false;
+
+        _context.Reviews.Remove(review);
+        return await SaveAsync();
+    }
+
+    private async Task<bool> SaveAsync()
+    {
+        try
+        {
+            await _context.SaveChangesAsync();
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Someone else has just deleted it.
+            return false;
+        }
+    }
 }

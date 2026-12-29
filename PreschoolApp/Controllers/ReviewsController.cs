@@ -71,6 +71,18 @@ public class ReviewsController : ControllerBase
         return Ok(reviews.Select(ReviewResponse.From));
     }
 
+    [Authorize(Roles = Roles.Staff)]
+    [HttpPut("{id}")]
+    public async Task<IActionResult> UpdateReview(int id, [FromBody] UpdateReviewRequest request) =>
+        await _reviewService.UpdateReviewAsync(User.GetUserId(), id, request.Content) ? NoContent() : NotFound();
+
+    [Authorize(Roles = Roles.Staff)]
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> DeleteReview(int id) =>
+        await _reviewService.DeleteReviewAsync(User.IsInRole(Roles.Admin) ? null : User.GetUserId(), id)
+            ? NoContent()
+            : NotFound();
+
     // Rodzic widzi tylko opinie o swoich dzieciach
     private bool CanRead(Student student) =>
         !User.IsInRole(nameof(PreschoolApp.Models.User.UserRole.Parent)) || student.ParentId == User.GetUserId();
