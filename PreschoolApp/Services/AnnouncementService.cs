@@ -47,14 +47,19 @@ public class AnnouncementService : IAnnouncementService
     private IQueryable<Group> GroupsOf(int? teacherId) =>
         _context.Groups.Where(g => teacherId == null || g.TeacherGroups.Any(tg => tg.TeacherId == teacherId));
 
-    public Task<List<AnnouncementResponse>> GetForStaffAsync(int? teacherId)
+    private IQueryable<Announcement> ForStaff(int? teacherId)
     {
         var groups = GroupsOf(teacherId);
-        return ToStaffResponsesAsync(_context.Announcements.Where(a =>
-            a.GroupId == null || groups.Any(g => g.Id == a.GroupId)));
+        return _context.Announcements.Where(a => a.GroupId == null || groups.Any(g => g.Id == a.GroupId));
     }
 
-    private Task<List<AnnouncementResponse>> ToStaffResponsesAsync(IQueryable<Announcement> announcements)
+    private IQueryable<Announcement> ForReader(int userId, bool isTeacher) =>
+        isTeacher ? ForStaff(userId) : ForParent(userId);
+
+    public Task<List<AnnouncementResponse>> GetForStaffAsync(int? teacherId) =>
+        ToStaffResponsesAsync(ForStaff(teacherId), teacherId);
+
+    private Task<List<AnnouncementResponse>> ToStaffResponsesAsync(IQueryable<Announcement> announcements, int? teacherId)
     {
         var recipients = Recipients;
         return announcements
@@ -62,7 +67,10 @@ public class AnnouncementService : IAnnouncementService
             .Select(a => new AnnouncementResponse(
                 a.Id, new PersonResponse(a.Author.Id, a.Author.FirstName, a.Author.LastName),
                 a.Group == null ? null : a.Group.Name, a.Title, a.Content, a.CreatedAt,
-                null,
+                teacherId == null
+                    ? null
+                    : a.AuthorId == teacherId
+                      || _context.AnnouncementReads.Any(r => r.AnnouncementId == a.Id && r.UserId == teacherId),
                 recipients.Count(r => r.AnnouncementId == a.Id && _context.AnnouncementReads.Any(read =>
                     read.AnnouncementId == a.Id && read.UserId == r.ParentId)),
                 recipients.Count(r => r.AnnouncementId == a.Id)))
@@ -79,9 +87,9 @@ public class AnnouncementService : IAnnouncementService
                 null, null))
             .ToListAsync();
 
-    public Task<int> CountUnreadAsync(int parentId) =>
-        ForParent(parentId).CountAsync(a =>
-            !_context.AnnouncementReads.Any(r => r.AnnouncementId == a.Id && r.UserId == parentId));
+    public Task<int> CountUnreadAsync(int userId, bool isTeacher) =>
+        ForReader(userId, isTeacher).CountAsync(a => a.AuthorId != userId
+            && !_context.AnnouncementReads.Any(r => r.AnnouncementId == a.Id && r.UserId == userId));
 
     public Task<List<AnnouncementGroupResponse>> GetGroupsAsync(int? teacherId) =>
         GroupsOf(teacherId)
@@ -104,10 +112,10 @@ public class AnnouncementService : IAnnouncementService
         _context.Announcements.Add(announcement);
         await _context.SaveChangesAsync();
 
-        var parentIds = await GetParentIdsAsync(announcement.Id);
-        await NotifyAsync(parentIds.Append(authorId));
+        var readerIds = await GetReaderIdsAsync(announcement.Id);
+        await NotifyAsync(readerIds.Append(authorId));
 
-        return (await ToStaffResponsesAsync(_context.Announcements.Where(a => a.Id == announcement.Id))).Single();
+        return (await ToStaffResponsesAsync(_context.Announcements.Where(a => a.Id == announcement.Id), teacherId)).Single();
     }
 
     public async Task<bool> DeleteAsync(int userId, int? teacherId, int announcementId)
@@ -117,7 +125,7 @@ public class AnnouncementService : IAnnouncementService
         if (announcement == null) return false;
 
         // Afterwards there would be no way to tell who has it on the screen.
-        var parentIds = await GetParentIdsAsync(announcementId);
+        var readerIds = await GetReaderIdsAsync(announcementId);
         _context.Announcements.Remove(announcement);
         try
         {
@@ -129,43 +137,53 @@ public class AnnouncementService : IAnnouncementService
             return false;
         }
 
-        await NotifyAsync(parentIds.Append(announcement.AuthorId).Append(userId));
+        await NotifyAsync(readerIds.Append(announcement.AuthorId).Append(userId));
         return true;
     }
 
-    public async Task<bool> MarkAsReadAsync(int parentId, int announcementId)
+    public async Task<bool> MarkAsReadAsync(int userId, bool isTeacher, int announcementId)
     {
-        var authorId = await ForParent(parentId)
+        var authorId = await ForReader(userId, isTeacher)
             .Where(a => a.Id == announcementId)
             .Select(a => (int?)a.AuthorId)
             .SingleOrDefaultAsync();
         if (authorId == null) return false;
-        if (await IsReadAsync(parentId, announcementId)) return true;
+        if (await IsReadAsync(userId, announcementId)) return true;
 
-        _context.AnnouncementReads.Add(new AnnouncementRead { AnnouncementId = announcementId, UserId = parentId });
+        _context.AnnouncementReads.Add(new AnnouncementRead { AnnouncementId = announcementId, UserId = userId });
         try
         {
             await _context.SaveChangesAsync();
         }
         catch (DbUpdateException)
         {
-            // The same parent opened it twice at once and the other request added the row,
+            // The same person opened it twice at once and the other request added the row,
             // or the announcement has just been deleted.
             _context.ChangeTracker.Clear();
             if (!await _context.Announcements.AnyAsync(a => a.Id == announcementId)) return false;
-            if (!await IsReadAsync(parentId, announcementId)) throw;
+            if (!await IsReadAsync(userId, announcementId)) throw;
         }
 
-        // The author sees the new number, and the counter changes in the parent's other tabs.
-        await NotifyAsync([parentId, authorId.Value]);
+        // The author sees the new number, and the counter changes in the reader's other tabs.
+        await NotifyAsync([userId, authorId.Value]);
         return true;
     }
 
-    private Task<bool> IsReadAsync(int parentId, int announcementId) =>
-        _context.AnnouncementReads.AnyAsync(r => r.AnnouncementId == announcementId && r.UserId == parentId);
+    private Task<bool> IsReadAsync(int userId, int announcementId) =>
+        _context.AnnouncementReads.AnyAsync(r => r.AnnouncementId == announcementId && r.UserId == userId);
 
-    private Task<List<int>> GetParentIdsAsync(int announcementId) =>
-        Recipients.Where(r => r.AnnouncementId == announcementId).Select(r => r.ParentId).ToListAsync();
+    private async Task<List<int>> GetReaderIdsAsync(int announcementId)
+    {
+        var parentIds = await Recipients.Where(r => r.AnnouncementId == announcementId).Select(r => r.ParentId).ToListAsync();
+        var teacherIds = await (
+            from announcement in _context.Announcements
+            from user in _context.Users
+            where announcement.Id == announcementId && user.Role == User.UserRole.Teacher
+                && (announcement.GroupId == null || _context.Set<TeacherGroup>().Any(tg =>
+                    tg.TeacherId == user.Id && tg.GroupId == announcement.GroupId))
+            select user.Id).ToListAsync();
+        return [..parentIds, ..teacherIds];
+    }
 
     private Task NotifyAsync(IEnumerable<int> userIds) =>
         _hub.Clients.Users(userIds.Distinct().Select(id => id.ToString())).AnnouncementsChanged();

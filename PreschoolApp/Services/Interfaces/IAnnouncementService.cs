@@ -10,7 +10,8 @@ public interface IAnnouncementService
 
     Task<List<AnnouncementResponse>> GetForParentAsync(int parentId);
 
-    Task<int> CountUnreadAsync(int parentId);
+    // For parents and teachers. Authors have nothing to read in their own announcements.
+    Task<int> CountUnreadAsync(int userId, bool isTeacher);
 
     // The groups the person may write to.
     Task<List<AnnouncementGroupResponse>> GetGroupsAsync(int? teacherId);
@@ -21,6 +22,6 @@ public interface IAnnouncementService
     // Teachers can delete only their own announcements. False when there is nothing the person may delete.
     Task<bool> DeleteAsync(int userId, int? teacherId, int announcementId);
 
-    // False when the announcement is not for this parent.
-    Task<bool> MarkAsReadAsync(int parentId, int announcementId);
+    // False when the announcement is not for this person.
+    Task<bool> MarkAsReadAsync(int userId, bool isTeacher, int announcementId);
 }

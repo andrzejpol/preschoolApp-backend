@@ -168,8 +168,9 @@ namespace PreschoolApp.Tests
         [TestCase("guest", "GET", "/api/announcements", HttpStatusCode.Forbidden)]
         [TestCase("parent", "POST", "/api/announcements", HttpStatusCode.Forbidden)]
         [TestCase("parent", "GET", "/api/announcements/groups", HttpStatusCode.Forbidden)]
-        [TestCase("teacher", "GET", "/api/announcements/unread", HttpStatusCode.Forbidden)]
-        [TestCase("teacher", "PUT", "/api/announcements/1/read", HttpStatusCode.Forbidden)]
+        [TestCase("admin", "GET", "/api/announcements/unread", HttpStatusCode.Forbidden)]
+        [TestCase("admin", "PUT", "/api/announcements/1/read", HttpStatusCode.Forbidden)]
+        [TestCase("teacher", "PUT", "/api/announcements/1/read", HttpStatusCode.NotFound)]
         [TestCase("parent", "PUT", "/api/announcements/1/read", HttpStatusCode.NotFound)]
         [TestCase("parent", "DELETE", "/api/announcements/1", HttpStatusCode.Forbidden)]
         [TestCase("admin", "DELETE", "/api/announcements/1", HttpStatusCode.NotFound)]
@@ -912,13 +913,15 @@ namespace PreschoolApp.Tests
         }
 
         // "title for group: read/parents" for the staff and "title for group: isRead" for parents, from the newest.
+        // What a teacher has not read is marked with "new".
         private static async Task<string> GetAnnouncementsAsync(HttpClient client)
         {
             var announcements = await client.GetFromJsonAsync<JsonElement>("/api/announcements");
             return string.Join("; ", announcements.EnumerateArray().Select(a =>
                 $"{a.GetProperty("title")} for {(a.GetProperty("group").ValueKind == JsonValueKind.Null ? "all" : a.GetProperty("group"))}: "
-                + (a.GetProperty("isRead").ValueKind == JsonValueKind.Null
+                + (a.GetProperty("parentCount").ValueKind != JsonValueKind.Null
                     ? $"{a.GetProperty("readCount")}/{a.GetProperty("parentCount")}"
+                      + (a.GetProperty("isRead").ValueKind == JsonValueKind.False ? " new" : "")
                     : a.GetProperty("isRead"))));
         }
 
@@ -952,13 +955,48 @@ namespace PreschoolApp.Tests
             Assert.That((await parent.PutAsync($"/api/announcements/{secret}/read", null)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That((await other.PutAsync($"/api/announcements/{trip}/read", null)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(await CountUnreadAnnouncementsAsync(parent), Is.EqualTo(1));
-            Assert.That(await GetAnnouncementsAsync(teacher), Is.EqualTo("Closed for all: 0/1; Trip for Motylki: 1/1"));
+            Assert.That(await GetAnnouncementsAsync(teacher), Is.EqualTo("Closed for all: 0/1 new; Trip for Motylki: 1/1"));
             Assert.That(await GetAnnouncementsAsync(admin),
                 Is.EqualTo("Closed for all: 0/1; Ladybirds for Biedronki: 0/0; Trip for Motylki: 1/1"));
 
             // Someone who left the group is neither a recipient nor a reader.
             await SetGroupsOfJanAsync(admin);
-            Assert.That(await GetAnnouncementsAsync(teacher), Is.EqualTo("Closed for all: 0/1; Trip for Motylki: 0/0"));
+            Assert.That(await GetAnnouncementsAsync(teacher), Is.EqualTo("Closed for all: 0/1 new; Trip for Motylki: 0/0"));
+        }
+
+        [Test]
+        public async Task Announcements_ShouldCountAsUnreadForTeachersOfTheGroup()
+        {
+            var admin = await LogInAsync("admin");
+            await admin.PutAsJsonAsync("/api/users/5/role", new { role = "Teacher" });
+            var teacher = await LogInAsync("teacher");
+            // Has no groups, so gets only what is for the whole preschool.
+            var newTeacher = await LogInAsync("guest");
+            var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token;
+            var (teacherConnection, teacherChanges) = await ListenAsync(teacher);
+            var (newConnection, newChanges) = await ListenAsync(newTeacher);
+            await using var _ = teacherConnection;
+            await using var __ = newConnection;
+
+            var trip = await AnnounceAsync(admin, 1, "Trip");
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.Zero);
+            await Task.Delay(200, timeout);
+            Assert.That(newChanges.TryRead(out var _), Is.False);
+            var closed = await AnnounceAsync(admin, null, "Closed");
+            Assert.That(await teacherChanges.ReadAsync(timeout), Is.Zero);
+            Assert.That(await newChanges.ReadAsync(timeout), Is.Zero);
+            // Their own announcement is not news.
+            await AnnounceAsync(teacher, 1, "Photos");
+
+            Assert.That(await CountUnreadAnnouncementsAsync(teacher), Is.EqualTo(2));
+            Assert.That(await CountUnreadAnnouncementsAsync(newTeacher), Is.EqualTo(1));
+            Assert.That((await newTeacher.PutAsync($"/api/announcements/{trip}/read", null)).StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+
+            Assert.That((await teacher.PutAsync($"/api/announcements/{closed}/read", null)).StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+            Assert.That(await CountUnreadAnnouncementsAsync(teacher), Is.EqualTo(1));
+            // The numbers are still only about parents.
+            Assert.That(await GetAnnouncementsAsync(teacher),
+                Is.EqualTo("Photos for Motylki: 0/0; Closed for all: 0/1; Trip for Motylki: 0/0 new"));
         }
 
         [TestCase("teacher", "{\"groupId\":2,\"title\":\"T\",\"content\":\"C\"}")]

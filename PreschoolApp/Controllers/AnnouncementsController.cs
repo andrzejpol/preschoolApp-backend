@@ -27,9 +27,9 @@ public class AnnouncementsController : ControllerBase
         : await _announcementService.GetForStaffAsync(TeacherId));
 
     [HttpGet("unread")]
-    [Authorize(Roles = Roles.Parent)]
+    [Authorize(Roles = Roles.TeacherOrParent)]
     public async Task<IActionResult> CountUnread() =>
-        Ok(new { count = await _announcementService.CountUnreadAsync(User.GetUserId()) });
+        Ok(new { count = await _announcementService.CountUnreadAsync(User.GetUserId(), User.IsInRole(Roles.Teacher)) });
 
     [HttpGet("groups")]
     [Authorize(Roles = Roles.Staff)]
@@ -51,7 +51,7 @@ public class AnnouncementsController : ControllerBase
         await _announcementService.DeleteAsync(User.GetUserId(), TeacherId, id) ? NoContent() : NotFound();
 
     [HttpPut("{id:int}/read")]
-    [Authorize(Roles = Roles.Parent)]
+    [Authorize(Roles = Roles.TeacherOrParent)]
     public async Task<IActionResult> MarkAsRead(int id) =>
-        await _announcementService.MarkAsReadAsync(User.GetUserId(), id) ? NoContent() : NotFound();
+        await _announcementService.MarkAsReadAsync(User.GetUserId(), User.IsInRole(Roles.Teacher), id) ? NoContent() : NotFound();
 }
